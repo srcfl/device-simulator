@@ -32,16 +32,19 @@ clean:
 test:
 	go test ./...
 
-# Vendor the matter.js bridge dependencies and repackage them for embedding.
-# Run this after changing the bridge's package.json (e.g. bumping matter.js).
-# Produces internal/matter/bridge/node_modules.tgz, which is embedded into the
-# Go binary; the raw node_modules/ is gitignored.
+# Build the matter.js bridge dependencies from package-lock.json into
+# internal/matter/bridge/node_modules.tgz, for a build with -tags matter_bundle
+# (what CI releases). Neither the archive nor node_modules/ is committed. After
+# changing bridge/package.json, run `npm install` there and commit the lockfile.
 vendor-matter:
-	cd internal/matter/bridge && npm ci --omit=dev && tar czf node_modules.tgz node_modules
-	@echo "Vendored matter.js -> internal/matter/bridge/node_modules.tgz"
+	cd internal/matter/bridge && npm ci --omit=dev --no-audit --no-fund && tar czf node_modules.tgz node_modules
+	@echo "Built internal/matter/bridge/node_modules.tgz; embed it with: go build -tags matter_bundle"
 
-# Run the real-Node Matter integration tests (skipped without Node installed).
+# Run the real-Node Matter tests (skipped without Node installed): the Go
+# integration suite, every device type booting, and a matter.js controller
+# commissioning the EVSE and sending EnableCharging/Disable.
 test-matter:
+	cd internal/matter/bridge && npm ci --no-audit --no-fund && node _selftest.mjs && node _e2e_evse.mjs
 	go test -tags matter_integration ./internal/matter/...
 
 # Build macOS desktop app (native, requires macOS)

@@ -233,8 +233,9 @@ func (a *App) CheckForUpdate() (*UpdateInfo, error)
 
 Matter devices are emulated via [matter.js](https://github.com/matter-js/matter.js)
 (`@matter/main` v0.18.2, Matter 1.6.1). Because matter.js is Node.js, the app spawns and
-supervises a Node bridge (`internal/matter/bridge`, vendored as `node_modules.tgz` and
-embedded). **Node.js v20.19+ or v22.13+ must be installed on the host**; if absent,
+supervises a Node bridge (`internal/matter/bridge`, embedded with its lockfile; release
+builds also embed a CI-built `node_modules.tgz` via `-tags matter_bundle`, other builds
+run `npm ci` once). **Node.js v20.19+ or v22.13+ must be installed on the host**; if absent,
 Matter is disabled gracefully — see `GET /api/matter/status`. Device types:
 `matter_tempsensor`, `matter_lightsensor`, `matter_smartplug`, `matter_evse`,
 `matter_thermostat`, `matter_heatpump`, `matter_dishwasher`, `matter_laundrywasher`.
@@ -245,7 +246,8 @@ per-simulator automation loop (`POST /api/simulators/{id}/automation/start`); de
 controlled via `POST /api/simulators/{id}/state` with `{key, value}` (e.g. `on`,
 `load_w`, `charging`, `heating_setpoint_c`, `start`). Full user guide: `docs/MATTER.md`.
 `go test ./...` stays Node-free; real-Node tests run via
-`make test-matter` (`-tags matter_integration`). Re-vendor deps with `make vendor-matter`.
+`make test-matter` (`-tags matter_integration`). `make vendor-matter` builds the bundle from
+the lockfile; it is never committed.
 
 ## CI/CD (GitHub Actions)
 

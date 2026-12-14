@@ -99,7 +99,7 @@ be paired into Home Assistant / Apple Home / Google Home, reports live measureme
 and accumulating energy while its built-in simulation runs, and reacts to controller
 commands (toggles, setpoints) with the changes reflected back into the simulation.
 
-Requires **Node.js v20.19+ or v22.13+ on the host** (matter.js itself is embedded — no npm needed);
+Requires **Node.js v20.19+ or v22.13+ on the host** (release builds embed matter.js — no npm needed);
 without Node, Matter is simply disabled and everything else works. Devices use the CSA
 *test* Vendor ID, so enable Home Assistant's **Test-Net DCL** option to pair.
 

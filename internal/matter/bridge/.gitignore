@@ -1,5 +1,8 @@
-# The raw dependency tree is large (~114MB, 23k files). We commit the
-# compressed archive (node_modules.tgz) instead, which is what gets embedded
-# into the Go binary and extracted at runtime. Regenerate both with:
-#   make vendor-matter
+# Dependencies are never committed. package-lock.json pins them; CI builds
+# node_modules.tgz from it with `make vendor-matter` (npm ci) for release
+# builds (-tags matter_bundle), and other builds run `npm ci` on first use.
 node_modules/
+node_modules.tgz
+.selftest-storage/
+.e2e-storage/
+.memprobe-storage/

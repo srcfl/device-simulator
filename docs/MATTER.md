@@ -9,9 +9,10 @@ Matter standard.
 ## Requirements
 
 Matter support needs **Node.js v20.19+ or v22.13+ installed on the host** (the range matter.js 0.18 supports;
-Node 21 is excluded). Nothing
-else — the matter.js code and all its dependencies ship inside the simulator binary and
-are extracted automatically. If Node is not found, Matter is disabled gracefully: the
+Node 21 is excluded). Release builds carry matter.js and all its dependencies inside the
+binary and extract them automatically. A build from source without `-tags matter_bundle`
+installs them once with `npm ci` from the pinned lockfile, which needs npm and network the
+first time. If Node is not found, Matter is disabled gracefully: the
 rest of the simulator works normally, `GET /api/matter/status` reports why Matter is
 unavailable, and the UI hides the Matter device buttons.
 
@@ -182,9 +183,11 @@ Go (simulator)                          Node.js (bridge, spawned child)
       control keys
 ```
 
-- The bridge program and its vendored `node_modules` are **embedded in the Go binary**
-  (`node_modules.tgz`) and extracted to a per-user cache directory on first use — the
-  host only needs a Node runtime, never npm or network access.
+- The bridge program and its `package-lock.json` are **embedded in the Go binary** and
+  extracted to a per-user cache directory on first use. Release builds
+  (`-tags matter_bundle`) also embed `node_modules.tgz`, which CI builds from the lockfile
+  with `npm ci`, so the host needs only Node. Other builds run `npm ci` into the cache
+  once. Nothing built from the lockfile is committed.
 - One Node process hosts all Matter devices. It is started lazily with the first
   device, auto-restarted with backoff if it crashes, and every live device is
   **replayed** into the new process (persisted storage means commissioning survives).
@@ -198,11 +201,15 @@ Go (simulator)                          Node.js (bridge, spawned child)
 # Unit tests (no Node.js required — bridge is faked in-process)
 go test ./internal/matter/...
 
-# Integration tests against a real Node bridge (skipped if Node is absent)
+# Real-Node tests: every device type boots, a matter.js controller commissions the
+# EVSE and drives it, and the Go integration suite (skipped if Node is absent)
 make test-matter
 
-# Re-vendor the bridge dependencies after changing bridge/package.json
-make vendor-matter
+# Build node_modules.tgz from the lockfile and embed it, as a release does
+make vendor-matter && go build -tags matter_bundle ./cmd/simulator
+
+# After changing bridge/package.json: run `npm install` in internal/matter/bridge
+# and commit package.json + package-lock.json
 ```
 
 A live-verified reference of the matter.js APIs the bridge relies on is kept in

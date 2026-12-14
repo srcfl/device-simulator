@@ -2,42 +2,61 @@ package matter
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 )
 
-// The Node bridge program (source) and its dependencies are embedded into the
-// Go binary. Dependencies are shipped as a single compressed archive
-// (node_modules.tgz, ~12MB) rather than ~23k loose files, which keeps build
-// times and the binary reasonable. Regenerate the archive with `make
-// vendor-matter`.
+// The Node bridge program (source, package.json and the package-lock.json that
+// pins its dependencies) is embedded into the Go binary. The dependencies
+// themselves come one of two ways:
 //
-//go:embed bridge/index.mjs bridge/package.json bridge/lib bridge/node_modules.tgz
+//   - Release builds (-tags matter_bundle) also embed node_modules.tgz, which CI
+//     builds from package-lock.json with `npm ci` (see bridge_bundle.go). The
+//     host then needs only Node.js.
+//   - Any other build installs the locked dependencies on first use with
+//     `npm ci` into the cache directory, which needs npm and network once.
+//
+// Either way the dependency tree comes from package-lock.json; nothing built
+// from it is committed.
+//
+//go:embed bridge/index.mjs bridge/package.json bridge/package-lock.json bridge/lib
 var bridgeFS embed.FS
 
 var (
-	bridgeOnce sync.Once
-	bridgeDir  string
-	bridgeErr  error
+	bridgeMu  sync.Mutex
+	bridgeDir string
 )
 
-// ensureBridgeExtracted extracts the embedded bridge (source + node_modules) to
-// a per-user cache directory exactly once, keyed by a content hash so a new
-// build re-extracts but repeated launches do not. Returns the directory that
-// contains index.mjs and node_modules.
+// ensureBridgeExtracted prepares the bridge in a per-user cache directory keyed
+// by a content hash, so a new build re-extracts but repeated launches do not.
+// A failure is not cached: an install that failed (for example offline) is
+// retried on the next call. Returns the directory that contains index.mjs and
+// node_modules.
 func ensureBridgeExtracted() (string, error) {
-	bridgeOnce.Do(func() {
-		bridgeDir, bridgeErr = extractBridge()
-	})
-	return bridgeDir, bridgeErr
+	bridgeMu.Lock()
+	defer bridgeMu.Unlock()
+	if bridgeDir != "" {
+		return bridgeDir, nil
+	}
+	dir, err := extractBridge()
+	if err != nil {
+		return "", err
+	}
+	bridgeDir = dir
+	return dir, nil
 }
 
 func extractBridge() (string, error) {
@@ -51,7 +70,7 @@ func extractBridge() (string, error) {
 	marker := filepath.Join(dir, ".extracted")
 
 	if _, err := os.Stat(marker); err == nil {
-		return dir, nil // already extracted for this build
+		return dir, nil // already prepared for this build
 	}
 
 	// Fresh extraction: remove any partial dir, then write source + deps.
@@ -63,14 +82,60 @@ func extractBridge() (string, error) {
 	if err := writeEmbeddedSource(dir); err != nil {
 		return "", fmt.Errorf("write bridge source: %w", err)
 	}
-	if err := extractNodeModules(dir); err != nil {
-		return "", fmt.Errorf("extract node_modules: %w", err)
+	if bundle, ok := bundledNodeModules(); ok {
+		if err := extractNodeModules(dir, bundle); err != nil {
+			return "", fmt.Errorf("extract node_modules: %w", err)
+		}
+	} else if err := installNodeModules(dir); err != nil {
+		return "", err
 	}
 
 	if err := os.WriteFile(marker, []byte(hash), 0o644); err != nil {
 		return "", err
 	}
 	return dir, nil
+}
+
+// installNodeModules runs `npm ci` in dir against the embedded lockfile. It is
+// the path for builds without the matter_bundle tag.
+func installNodeModules(dir string) error {
+	npm, err := findNPM()
+	if err != nil {
+		return fmt.Errorf("this build does not bundle matter.js and npm was not found to install it (%v); "+
+			"use a release build, or install npm", err)
+	}
+	cmd := exec.Command(npm, "ci", "--omit=dev", "--no-audit", "--no-fund", "--loglevel=error")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("npm ci for the matter.js bridge failed: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// findNPM prefers the npm installed beside the detected node, then PATH.
+// MATTER_NPM_PATH overrides both.
+func findNPM() (string, error) {
+	if p := os.Getenv("MATTER_NPM_PATH"); p != "" {
+		return p, nil
+	}
+	names := []string{"npm"}
+	if runtime.GOOS == "windows" {
+		names = []string{"npm.cmd", "npm.exe"}
+	}
+	if node := DetectNode(); node.Path != "" {
+		for _, n := range names {
+			p := filepath.Join(filepath.Dir(node.Path), n)
+			if _, err := os.Stat(p); err == nil {
+				return p, nil
+			}
+		}
+	}
+	for _, n := range names {
+		if p, err := exec.LookPath(n); err == nil {
+			return p, nil
+		}
+	}
+	return "", errors.New("npm not on PATH")
 }
 
 // writeEmbeddedSource copies index.mjs, package.json and lib/** out of the
@@ -84,10 +149,6 @@ func writeEmbeddedSource(dir string) error {
 			return nil
 		}
 		rel, _ := filepath.Rel("bridge", path)
-		// node_modules.tgz is handled separately by extractNodeModules.
-		if rel == "node_modules.tgz" {
-			return nil
-		}
 		target := filepath.Join(dir, rel)
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o755)
@@ -103,15 +164,9 @@ func writeEmbeddedSource(dir string) error {
 	})
 }
 
-// extractNodeModules untars the embedded node_modules.tgz into dir.
-func extractNodeModules(dir string) error {
-	f, err := bridgeFS.Open("bridge/node_modules.tgz")
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-
-	gz, err := gzip.NewReader(f)
+// extractNodeModules untars a node_modules.tgz into dir.
+func extractNodeModules(dir string, archive []byte) error {
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
 		return err
 	}
@@ -160,20 +215,31 @@ func hasDotDotPrefix(rel string) bool {
 	return len(rel) >= 3 && rel[0] == '.' && rel[1] == '.' && (rel[2] == filepath.Separator || rel[2] == '/')
 }
 
-// bridgeContentHash hashes index.mjs and the dependency archive so the cache
-// key changes whenever the bridge or its deps change.
+// bridgeContentHash covers every embedded bridge file, the lockfile and the
+// bundle (or its absence), so any change to the bridge or its dependencies
+// gets a fresh cache directory.
 func bridgeContentHash() (string, error) {
 	h := sha256.New()
-	for _, name := range []string{"bridge/index.mjs", "bridge/node_modules.tgz"} {
-		f, err := bridgeFS.Open(name)
+	err := fs.WalkDir(bridgeFS, "bridge", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := bridgeFS.ReadFile(path)
 		if err != nil {
-			return "", err
+			return err
 		}
-		if _, err := io.Copy(h, f); err != nil {
-			f.Close()
-			return "", err
-		}
-		f.Close()
+		fmt.Fprintf(h, "%s|%d|", path, len(data))
+		h.Write(data)
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if bundle, ok := bundledNodeModules(); ok {
+		h.Write([]byte("bundle|"))
+		h.Write(bundle)
+	} else {
+		h.Write([]byte("npm-ci|"))
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16], nil
 }
