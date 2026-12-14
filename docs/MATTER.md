@@ -28,6 +28,8 @@ unavailable, and the UI hides the Matter device buttons.
 | `matter_heatpump` | Heat pump with energy metering | Thermostat, ElectricalPowerMeasurement, ElectricalEnergyMeasurement |
 | `matter_dishwasher` | Dishwasher | OperationalState, DishwasherMode |
 | `matter_laundrywasher` | Washing machine | OperationalState, LaundryWasherMode |
+| `matter_sitemeter` | The site's electricity meter at the grid connection (Electrical Meter, 0x0514) | ElectricalPowerMeasurement, ElectricalEnergyMeasurement (imported + exported) |
+| `matter_pricefeed` | Electricity price broadcaster (Electrical Energy Tariff, 0x0513) | CommodityPrice (Forecasting) |
 
 Each device is a full Matter node on its own UDP port (5540+ by default) with a unique,
 stable **manual pairing code** and **`MT:` QR payload**.
@@ -77,6 +79,9 @@ in the *Add Simulator* panel when Node.js is detected.
 | | `system_mode` | Matter SystemMode enum: 0=Off, 1=Auto, 3=Cool, 4=Heat |
 | `matter_dishwasher`, `matter_laundrywasher` | `start` | Start a cycle (90 min / 120 min) |
 | | `stop` | Abort the running cycle |
+| `matter_sitemeter` | `power_w` | Net power at the grid connection, positive import (on a site, the site sets it every tick) |
+| `matter_pricefeed` | `price_sek` | Fix the price in SEK/kWh for every hour; `null` returns to the daily curve |
+| | `base_sek`, `spread_sek` | Shape the daily curve (default 1.00 and 0.80 SEK/kWh) |
 
 ## Built-in behavior (automation)
 
@@ -101,6 +106,15 @@ started, the device updates its Matter attributes once per second:
 - **Dishwasher / washing machine** — after `start`, `operationalState` = Running and
   `countdownTime` counts down the cycle; the device stops itself when done.
   *(These two do not report power/energy yet.)*
+- **Site meter** — on a site, it reports the site's net power at the grid connection,
+  the same value the site's Modbus meters report: house load, PV, battery and every
+  member device, Matter plugs, chargers and heat pumps included. Positive is import,
+  negative export. It integrates imported and exported energy on the site's clock. It
+  measures the site and adds no load of its own.
+- **Price feed** — publishes the current hour's price and a 24-hour forecast in öre/kWh
+  (SEK, 2 decimals) once per hour on the real clock, so devices can compare the periods
+  with their own clocks. The default curve is a Nordic day-ahead shape: cheap at night,
+  a morning peak around 08 and a higher evening peak around 18.
 
 ### Energy reporting
 
@@ -130,6 +144,18 @@ The EVSE accepts the Matter `EnergyEvse` commands an energy manager sends:
 `chargingEnabledUntil` is a deadline on the real clock, even when the site runs
 simulated time: when it passes, the charger disables itself and reports
 `supplyState` = Disabled. `null` means no deadline.
+
+### Electricity price for the fabric
+
+The price feed is a Matter 1.6.1 **Electrical Energy Tariff** (device type `0x0513`,
+Device Library §14.7) with the **Commodity Price** cluster (§9.9 of the Application
+Cluster spec). Any device or controller in the fabric reads `currentPrice` and
+`priceForecast` (or subscribes to them) to schedule around the price, and may call
+`GetDetailedPriceRequest`. `GetDetailedForecastRequest` is not offered: it is a
+large-message command that needs TCP, and these nodes speak UDP.
+
+The endpoint is tagged as the spec's basic tariff: ElectricalEnergy (mandatory), Grid,
+Import, AC, Current.
 
 ## Pairing into real ecosystems
 
@@ -202,7 +228,8 @@ Go (simulator)                          Node.js (bridge, spawned child)
 go test ./internal/matter/...
 
 # Real-Node tests: every device type boots, a matter.js controller commissions the
-# EVSE and drives it, and the Go integration suite (skipped if Node is absent)
+# EVSE and drives it, reads the site meter and the price feed, and runs the Go
+# integration suite (skipped if Node is absent)
 make test-matter
 
 # Build node_modules.tgz from the lockfile and embed it, as a release does

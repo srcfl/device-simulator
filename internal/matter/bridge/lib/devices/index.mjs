@@ -6,7 +6,11 @@
 // Verified against @matter/main@0.18.2 — see ../../API_REFERENCE.md.
 
 import '../log.mjs'; // pins matter.js logging to stderr (keeps stdout NDJSON-clean)
-import { ServerNode, Endpoint, Environment, VendorId } from '@matter/main';
+import {
+  ServerNode, Endpoint, Environment, VendorId,
+  PowerSourceTag, CommodityTariffFlowTag, ElectricalMeasurementTag, CommodityTariffChronologyTag,
+  CommodityTariffCommodityTag,
+} from '@matter/main';
 
 import { TemperatureSensorDevice } from '@matter/main/devices/temperature-sensor';
 import { LightSensorDevice } from '@matter/main/devices/light-sensor';
@@ -16,18 +20,22 @@ import { ThermostatDevice, ThermostatRequirements } from '@matter/main/devices/t
 import { HeatPumpDevice } from '@matter/main/devices/heat-pump';
 import { DishwasherDevice } from '@matter/main/devices/dishwasher';
 import { LaundryWasherDevice } from '@matter/main/devices/laundry-washer';
+import { ElectricalMeterDevice } from '@matter/main/devices/electrical-meter';
+import { ElectricalEnergyTariffDevice } from '@matter/main/devices/electrical-energy-tariff';
 
 import { EnergyEvseServer } from '@matter/main/behaviors/energy-evse';
 import { ElectricalPowerMeasurementServer } from '@matter/main/behaviors/electrical-power-measurement';
 import { ElectricalEnergyMeasurementServer } from '@matter/main/behaviors/electrical-energy-measurement';
 import { PowerTopologyServer } from '@matter/main/behaviors/power-topology';
+import { CommodityPriceServer } from '@matter/main/behaviors/commodity-price';
 
 import { ElectricalPowerMeasurement } from '@matter/main/clusters/electrical-power-measurement';
 import { ElectricalEnergyMeasurement } from '@matter/main/clusters/electrical-energy-measurement';
 import { PowerTopology } from '@matter/main/clusters/power-topology';
 import { Thermostat } from '@matter/main/clusters/thermostat';
 import { EnergyEvse } from '@matter/main/clusters/energy-evse';
-import { Status, StatusResponseError } from '@matter/main/types';
+import { CommodityPrice } from '@matter/main/clusters/commodity-price';
+import { Status, StatusResponseError, TariffUnit } from '@matter/main/types';
 
 const VENDOR_ID = 0xfff1;
 const PRODUCT_ID = 0x8000;
@@ -104,6 +112,20 @@ class SimEnergyEvseServer extends EnergyEvseServer {
     this.state.supplyState = EnergyEvse.SupplyState.Disabled;
   }
 }
+
+// The price feed publishes a tariff: the current price and a forecast that Go
+// computes. matter.js leaves the cluster's optional GetDetailedPriceRequest
+// unimplemented; it answers from the same state. GetDetailedForecastRequest is
+// a large-message command that needs TCP, which these nodes do not offer;
+// consumers read the forecast through the PriceForecast attribute.
+class SimCommodityPriceServer extends CommodityPriceServer.with(CommodityPrice.Feature.Forecasting) {
+  getDetailedPriceRequest() {
+    return { currentPrice: this.state.currentPrice };
+  }
+}
+
+// ISO 4217 numeric code; prices are in öre (decimalPoints 2) per kWh.
+const CURRENCY_SEK = { currency: 752, decimalPoints: 2 };
 
 function modeOption(label, mode, tag) {
   return { label, mode, modeTags: tag === undefined ? [] : [{ value: tag }] };
@@ -196,6 +218,62 @@ const builders = {
       state: {
         thermostat: thermostatState(defaults),
         ...meteringInitialState(),
+      },
+    };
+  },
+
+  // A whole-site (estate) electricity meter at the grid connection. Go feeds it
+  // the site's net power every tick; positive is import, negative export.
+  sitemeter() {
+    return {
+      type: ElectricalMeterDevice.with(
+        ElectricalPowerMeasurementServer.with(ElectricalPowerMeasurement.Feature.AlternatingCurrent),
+        ElectricalEnergyMeasurementServer.with(
+          ElectricalEnergyMeasurement.Feature.ImportedEnergy,
+          ElectricalEnergyMeasurement.Feature.ExportedEnergy,
+          ElectricalEnergyMeasurement.Feature.CumulativeEnergy,
+        ),
+      ),
+      state: {
+        electricalPowerMeasurement: {
+          powerMode: ElectricalPowerMeasurement.PowerMode.Ac,
+          numberOfMeasurementTypes: 1,
+          accuracy: [accuracyStruct(MeasurementType.ActivePower)],
+          activePower: 0,
+          rmsVoltage: 230_000,
+          rmsCurrent: 0,
+        },
+        electricalEnergyMeasurement: {
+          accuracy: accuracyStruct(MeasurementType.ElectricalEnergy),
+        },
+      },
+    };
+  },
+
+  // Broadcasts the electricity price to the fabric (Matter 1.5 Electrical
+  // Energy Tariff + CommodityPrice) for other devices to schedule around.
+  pricefeed() {
+    return {
+      type: ElectricalEnergyTariffDevice.with(SimCommodityPriceServer),
+      state: {
+        // Matter 1.6.1 Device Library 14.7.6: the Commodity tag (ElectricalEnergy)
+        // is mandatory, and Current marks the active tariff. The rest follow the
+        // spec's basic topology: grid power, imported, AC.
+        descriptor: {
+          tagList: [
+            CommodityTariffCommodityTag.ElectricalEnergy,
+            PowerSourceTag.Grid,
+            CommodityTariffFlowTag.Import,
+            ElectricalMeasurementTag.Ac,
+            CommodityTariffChronologyTag.Current,
+          ],
+        },
+        commodityPrice: {
+          tariffUnit: TariffUnit.KWh,
+          currency: CURRENCY_SEK,
+          currentPrice: null,
+          priceForecast: [],
+        },
       },
     };
   },

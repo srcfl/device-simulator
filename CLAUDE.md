@@ -238,7 +238,9 @@ builds also embed a CI-built `node_modules.tgz` via `-tags matter_bundle`, other
 run `npm ci` once). **Node.js v20.19+ or v22.13+ must be installed on the host**; if absent,
 Matter is disabled gracefully — see `GET /api/matter/status`. Device types:
 `matter_tempsensor`, `matter_lightsensor`, `matter_smartplug`, `matter_evse`,
-`matter_thermostat`, `matter_heatpump`, `matter_dishwasher`, `matter_laundrywasher`.
+`matter_thermostat`, `matter_heatpump`, `matter_dishwasher`, `matter_laundrywasher`,
+`matter_sitemeter` (the site's grid power and energy), `matter_pricefeed` (publishes the
+electricity price to the fabric).
 Each is commissionable (manual pairing code + `MT:` QR). Devices use the CSA **test**
 Vendor ID `0xFFF1`, so pairing into Home Assistant requires enabling its **test/Test-Net
 DCL** option. Device physics live in Go (`internal/matter/devicetypes.go`) and run in the

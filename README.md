@@ -62,7 +62,7 @@ docker compose up --build
 ## Features
 
 - **Multi-Protocol Support** - Modbus TCP, MQTT, OCPP, and Matter in one app
-- **Matter Devices** - Commissionable sensors, smart plugs, EVSE, thermostats, heat pumps, and appliances via [matter.js](https://github.com/matter-js/matter.js) — pair them into Home Assistant and control them like real hardware ([details](docs/MATTER.md))
+- **Matter Devices** - Commissionable sensors, smart plugs, EVSE, thermostats, heat pumps, appliances, a site electricity meter and an electricity price feed via [matter.js](https://github.com/matter-js/matter.js) — pair them into Home Assistant and control them like real hardware ([details](docs/MATTER.md))
 - **Desktop & Server Modes** - Native app or Docker container
 - **Auto-Updates** - Desktop app updates itself from GitHub Releases
 - **Dynamic Simulators** - Create/delete simulators on the fly

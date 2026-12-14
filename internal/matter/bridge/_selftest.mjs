@@ -9,7 +9,7 @@ const { rmSync } = await import('node:fs');
 
 const types = [
   'tempsensor', 'lightsensor', 'smartplug', 'evse',
-  'thermostat', 'heatpump', 'dishwasher', 'laundrywasher',
+  'thermostat', 'heatpump', 'dishwasher', 'laundrywasher', 'sitemeter', 'pricefeed',
 ];
 
 let port = 5700;
