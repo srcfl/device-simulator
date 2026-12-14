@@ -848,6 +848,9 @@ func restoreSimulator(saved state.SimulatorState) (*Simulator, error) {
 		} else {
 			sim.Serial = ocppServer.SerialNumber()
 		}
+		if saved.OCPPVersion != "" {
+			ocppServer.SetOCPPVersion(saved.OCPPVersion)
+		}
 		if saved.OCPPURL != "" {
 			ocppServer.SetOCPPURL(saved.OCPPURL)
 		}
@@ -1723,6 +1726,7 @@ func handleSimulatorStatus(w http.ResponseWriter, r *http.Request, sim *Simulato
 		state := sim.OCPPServer.GetState()
 		status["state"] = state
 		status["ocpp_url"] = sim.OCPPServer.GetOCPPURL()
+		status["ocpp_version"] = sim.OCPPServer.OCPPVersion()
 		status["command_response_s"] = sim.OCPPServer.ProfileDelay().Seconds()
 	}
 	sim.mu.RUnlock()
@@ -1741,6 +1745,7 @@ func handleSimulatorConfig(w http.ResponseWriter, r *http.Request, sim *Simulato
 		SlaveID            *uint8   `json:"slave_id"`
 		Serial             *string  `json:"serial"`
 		OCPPURL            *string  `json:"ocpp_url"`
+		OCPPVersion        *string  `json:"ocpp_version"` // "1.6" or "2.0.1"
 		BatteryCapacityKWh *float64 `json:"battery_capacity_kwh"`
 		// EMSControl: a Modbus inverter's battery follows its EMS
 		// registers as a real Sungrow SH does.
@@ -1781,6 +1786,10 @@ func handleSimulatorConfig(w http.ResponseWriter, r *http.Request, sim *Simulato
 			}
 		}
 		log.Printf("[%s] Serial changed from %s", sim.Serial, oldSerial)
+	}
+	if config.OCPPVersion != nil && sim.Protocol == "ocpp" && sim.OCPPServer != nil {
+		sim.OCPPServer.SetOCPPVersion(*config.OCPPVersion)
+		log.Printf("[%s] OCPP version set to %s", sim.Serial, sim.OCPPServer.OCPPVersion())
 	}
 	if config.OCPPURL != nil && sim.Protocol == "ocpp" {
 		if sim.OCPPServer != nil {
@@ -3805,6 +3814,7 @@ func buildStateSnapshot() *state.AppState {
 		}
 		if sim.OCPPServer != nil {
 			sState.OCPPURL = sim.OCPPServer.GetOCPPURL()
+			sState.OCPPVersion = sim.OCPPServer.OCPPVersion()
 		}
 		sState.EMSControl = sim.EMSControl
 		cr := sim.EMSResponse.Seconds()

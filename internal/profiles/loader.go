@@ -701,7 +701,7 @@ var EmbeddedProfiles = map[string]*Profile{
 	"ocpp-charger": {
 		Name:        "ocpp-charger",
 		DriverID:    "ocpp",
-		Description: "Generic OCPP 1.6 EV Charger",
+		Description: "Generic OCPP EV Charger (1.6 or 2.0.1)",
 		Protocol:    "ocpp",
 		DeviceType:  "ocpp-charger",
 		Categories:  []string{"ev", "charger"},

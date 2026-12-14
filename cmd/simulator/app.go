@@ -199,6 +199,7 @@ func (a *App) GetSimulator(id int) (map[string]interface{}, error) {
 		state := sim.OCPPServer.GetState()
 		result["state"] = state
 		result["ocpp_url"] = sim.OCPPServer.GetOCPPURL()
+		result["ocpp_version"] = sim.OCPPServer.OCPPVersion()
 	}
 
 	return result, nil
@@ -236,6 +237,9 @@ func (a *App) UpdateConfig(id int, config map[string]interface{}) error {
 	}
 	if capacity, ok := config["battery_capacity_kwh"].(float64); ok && capacity > 0 {
 		sim.BatteryCapacityKWh = capacity
+	}
+	if v, ok := config["ocpp_version"].(string); ok && sim.OCPPServer != nil {
+		sim.OCPPServer.SetOCPPVersion(v)
 	}
 	if ocppURL, ok := config["ocpp_url"].(string); ok && sim.OCPPServer != nil {
 		sim.OCPPServer.SetOCPPURL(ocppURL)

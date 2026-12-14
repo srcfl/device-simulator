@@ -86,9 +86,10 @@ type runDeviceSpec struct {
 	MaxSoCPct  *float64 `json:"max_soc_pct,omitempty"`
 	PVW        float64  `json:"pv_w,omitempty"`
 
-	// An OCPP 1.6 charger in client mode, and the car on it.
-	OCPPURL     string            `json:"ocpp_url,omitempty"` // user:pass@ is sent as Basic auth
-	MaxKW       float64           `json:"max_kw,omitempty"`   // as wired; default 11.04 on three phases
+	// An OCPP charger in client mode, and the car on it.
+	OCPPURL     string            `json:"ocpp_url,omitempty"`     // user:pass@ is sent as Basic auth
+	OCPPVersion string            `json:"ocpp_version,omitempty"` // "1.6" (default) or "2.0.1"
+	MaxKW       float64           `json:"max_kw,omitempty"`       // as wired; default 11.04 on three phases
 	Vendor      string            `json:"vendor,omitempty"`
 	Model       string            `json:"model,omitempty"`
 	PhaseSwitch bool              `json:"phase_switch,omitempty"`
@@ -416,6 +417,7 @@ func (r *headlessRun) buildCharger(d runDeviceSpec) (*Simulator, error) {
 		cfg[k] = v
 	}
 	srv.ApplyConfiguration(cfg)
+	srv.SetOCPPVersion(d.OCPPVersion)
 	srv.SetOCPPURL(d.OCPPURL)
 	params := sim.ProfilesManager.ForDriver("ocpp").Params()
 	delay := seconds(params.CommandResponseS)
