@@ -48,26 +48,27 @@ features are in brackets.
 | `matter_tempsensor` | Temperature Sensor (0x0302, rev 3) | 1.0 | Identify, TemperatureMeasurement | ThermostatUserInterfaceConfiguration |
 | `matter_lightsensor` | Light Sensor (0x0106, rev 4) | 1.0 | Identify, IlluminanceMeasurement | — |
 | `matter_smartplug` | On/Off Plug-in Unit (0x010A, rev 5) + Electrical Sensor (0x0510) | 1.0; Electrical Sensor 1.3 | Identify, Groups, ScenesManagement, OnOff [Lighting: `OnWithTimedOff`, `StartUpOnOff`]; PowerTopology [Node], ElectricalPowerMeasurement [AC], ElectricalEnergyMeasurement [Imported, Cumulative] | LevelControl |
-| `matter_evse` | EVSE (0x050C, rev 2) + Electrical Sensor | 1.3 | EnergyEvse [ChargingPreferences], EnergyEvseMode; PowerTopology, ElectricalPowerMeasurement, ElectricalEnergyMeasurement | Identify, TemperatureMeasurement; EnergyEvse [SoCReporting, PlugAndCharge, RFID, V2X] |
+| `matter_evse` | EVSE (0x050C, rev 2) + Electrical Sensor + Power Source (0x0011) + Device Energy Management (0x050D) | 1.3 | EnergyEvse [ChargingPreferences: `SetTargets`, `GetTargets`, `ClearTargets`], EnergyEvseMode; PowerSource [Wired]; DeviceEnergyManagement [PowerForecastReporting]; PowerTopology, ElectricalPowerMeasurement, ElectricalEnergyMeasurement | Identify, TemperatureMeasurement; EnergyEvse [SoCReporting, PlugAndCharge, RFID, V2X]; a published forecast (Forecast is null) |
 | `matter_thermostat` | Thermostat (0x0301, rev 7) | 1.0 | Identify, Thermostat [Heating, Cooling, AutoMode] | Groups, EnergyPreference, ThermostatUserInterfaceConfiguration; Thermostat [Occupancy, Setback, Presets, Schedules, Events, ThermostatSuggestions] |
-| `matter_heatpump` | Heat Pump (0x0309, rev 1) + Electrical Sensor | 1.4 | PowerTopology, ElectricalPowerMeasurement, ElectricalEnergyMeasurement; a Thermostat cluster [Heating, Cooling, AutoMode] (see gaps) | Identify; Thermostat, Temperature Sensor and Water Heater as composed device types |
+| `matter_heatpump` | Heat Pump (0x0309, rev 1) + Electrical Sensor + Power Source + Device Energy Management; endpoint 2: Thermostat (0x0301) | 1.4 | Descriptor [TagList]; PowerSource [Wired]; DeviceEnergyManagement [PowerAdjustment: `PowerAdjustRequest`, `CancelPowerAdjustRequest`, start and end events]; PowerTopology, ElectricalPowerMeasurement (with Voltage and ActiveCurrent); endpoint 2: Thermostat [Heating, Cooling, AutoMode], UserLabel, Descriptor [TagList] | Identify; Temperature Sensor and Water Heater as composed device types |
 | `matter_dishwasher` | Dishwasher (0x0075, rev 2) | 1.2 | OperationalState | Identify, OnOff, TemperatureControl, DishwasherMode, DishwasherAlarm |
 | `matter_laundrywasher` | Laundry Washer (0x0073, rev 2) | 1.2 | OperationalState | Identify, OnOff, TemperatureControl, LaundryWasherMode, LaundryWasherControls |
-| `matter_sitemeter` | Electrical Meter (0x0514, rev 1) | 1.5 | ElectricalPowerMeasurement [AC], ElectricalEnergyMeasurement [Imported, Exported, Cumulative] | CommodityMetering (provisional in 1.6.1) |
+| `matter_sitemeter` | Electrical Meter (0x0514, rev 1) + Electrical Sensor | 1.5 | ElectricalPowerMeasurement [AC], ElectricalEnergyMeasurement [Imported, Exported, Cumulative]; PowerTopology [Node] | CommodityMetering (provisional in 1.6.1) |
 | `matter_pricefeed` | Electrical Energy Tariff (0x0513, rev 1) | 1.5 | Descriptor [TagList], CommodityPrice [Forecasting] | CommodityTariff, ElectricalGridConditions |
 
-**Gaps: where a device does not yet meet its device type.** Home Assistant and matter.js
-controllers accept these devices as they are; a certification test would not.
+**Every device meets its device type.** `node _selftest.mjs` fails when matter.js's own
+device-type conformance check reports a violation, so CI keeps it that way. What a
+controller can do with the two energy devices:
 
-- **EVSE:** the spec also requires the Power Source and Device Energy Management device
-  types on the endpoint; neither is there. ChargingPreferences is on, but only
-  `EnableCharging` and `Disable` are handled: `SetTargets`, `GetTargets` and
-  `ClearTargets` are not.
-- **Heat pump:** the spec also requires Power Source and Device Energy Management. It
-  expects the thermostat as a composed Thermostat device type, while the simulator puts the
-  Thermostat cluster on the heat pump's own endpoint.
-- **Site meter:** the Electrical Meter must also declare the Electrical Sensor device type
-  (with its PowerTopology cluster); the simulator declares only 0x0514.
+- **EVSE:** `EnableCharging` and `Disable` drive the Go charger; `SetTargets` stores a
+  weekday schedule of departure times with a target SoC or energy, `GetTargets` returns it
+  and `ClearTargets` empties it. The schedules live in memory for the simulator's run and
+  show as `charging_targets` in the device state; the simulated car does not follow them.
+- **Heat pump:** `PowerAdjustRequest` caps the compressor's electrical power for the
+  duration asked (60 s to 6 h, 0 to 3 kW) and sets `esaState` to PowerAdjustActive; it ends
+  on expiry or `CancelPowerAdjustRequest`, with a PowerAdjustEnd event that carries the
+  energy used. A request outside PowerAdjustCapability, or while the owner opted out, gets
+  `CONSTRAINT_ERROR`.
 
 `node _clusterdoc.mjs` in `internal/matter/bridge` prints the data behind this table, from
 the running devices and matter.js's model of the spec, so the table can be checked after a

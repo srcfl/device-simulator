@@ -354,6 +354,13 @@ func (s *Server) addF(key string, delta float64) float64 {
 	return s.phys[key]
 }
 
+// setExtra stores a non-numeric value that GetState reports as is.
+func (s *Server) setExtra(key string, val interface{}) {
+	s.mu.Lock()
+	s.extras[key] = val
+	s.mu.Unlock()
+}
+
 func (s *Server) getBool(key string, def bool) bool {
 	v := s.getF(key, boolToF(def))
 	return v != 0

@@ -60,7 +60,7 @@ try {
     passcode,
     discriminator,
     discoveryCapabilities: { onIpNetwork: true },
-    autoSubscribe: false,
+    autoSubscribe: true,
     regulatoryLocation: GeneralCommissioning.RegulatoryLocationType.IndoorOutdoor,
     regulatoryCountryCode: 'XX',
     onAttestationFailure: () => true, // test vendor 0xFFF1 has no production attestation
@@ -70,6 +70,20 @@ try {
   check('bridge reported the commissioning', await until(() => events.some((e) => e.event === 'commissioned')));
 
   const evse = peer.endpoints.for(1).commandsOf(EnergyEvseClient);
+
+  // The EVSE device type (Device Library 14.1) also requires Power Source,
+  // Device Energy Management and Electrical Sensor on the endpoint.
+  const declared = () => (peer.endpoints.for(1).stateOf('descriptor').deviceTypeList ?? []).map((d) => d.deviceType);
+  check('EVSE declares EVSE, Power Source, DEM and Electrical Sensor',
+    await until(() => [0x050c, 0x0011, 0x050d, 0x0510].every((t) => declared().includes(t))), declared().map((t) => '0x' + t.toString(16)).join(' '));
+
+  // ChargingPreferences: a departure at 07:00 on Mondays with 80 % SoC.
+  const schedule = { dayOfWeekForSequence: { monday: true }, chargingTargets: [{ targetTimeMinutesPastMidnight: 420, targetSoC: 80 }] };
+  await evse.setTargets({ chargingTargetSchedules: [schedule] });
+  const got = await evse.getTargets();
+  check('SetTargets then GetTargets returns the schedule',
+    got.chargingTargetSchedules?.[0]?.chargingTargets?.[0]?.targetTimeMinutesPastMidnight === 420);
+  check('SetTargets reaches Go', await until(() => events.some((e) => e.cluster === 'energyEvse' && e.attribute === 'chargingTargets')));
 
   // A Matter EnableCharging for 10 A that expires in an hour. matter.js converts
   // epoch-s fields itself: the JS API takes and reports Unix seconds.

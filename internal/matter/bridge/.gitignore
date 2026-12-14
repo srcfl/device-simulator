@@ -8,3 +8,4 @@ node_modules.tgz
 .e2e-energy-storage/
 .memprobe-storage/
 .clusterdoc-storage/
+.e2e-heatpump-storage/

@@ -44,7 +44,7 @@ vendor-matter:
 # integration suite, every device type booting, and a matter.js controller
 # commissioning the EVSE and sending EnableCharging/Disable.
 test-matter:
-	cd internal/matter/bridge && npm ci --no-audit --no-fund && node _selftest.mjs && node _e2e_evse.mjs && node _e2e_energy.mjs
+	cd internal/matter/bridge && npm ci --no-audit --no-fund && node _selftest.mjs && node _e2e_evse.mjs && node _e2e_heatpump.mjs && node _e2e_energy.mjs
 	go test -tags matter_integration ./internal/matter/...
 
 # Build macOS desktop app (native, requires macOS)

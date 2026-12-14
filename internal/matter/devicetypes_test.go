@@ -374,3 +374,51 @@ func TestPowerWIsWhatTheDeviceDraws(t *testing.T) {
 		t.Errorf("price feed PowerW = %v, want 0", got)
 	}
 }
+
+// A Matter controller's Device Energy Management power adjustment caps the heat
+// pump's electrical power until it ends, then the heat pump runs freely again.
+func TestHeatPumpFollowsPowerAdjustment(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	wallNow = func() time.Time { return now }
+	t.Cleanup(func() { wallNow = time.Now })
+
+	s := newPhysServer(t, "heatpump")
+	s.setF("local_c", 15) // cold room: the compressor runs
+	s.setF("heat_sp_c", 22)
+	s.dt.Generate(s, now)
+	free := s.getF("power_w", 0)
+	if free < 1000 {
+		t.Fatalf("free-running power = %v W, want about 1143 W", free)
+	}
+
+	// What the bridge reports for PowerAdjustRequest(power 500 W, 10 min).
+	s.dt.OnExternal(s, "deviceEnergyManagement", "adjustPowerMw", 500_000.0)
+	s.dt.OnExternal(s, "deviceEnergyManagement", "adjustUntilUnix", float64(now.Add(10*time.Minute).Unix()))
+	s.dt.Generate(s, now)
+	if got := s.getF("power_w", 0); got != 500 {
+		t.Errorf("power during the adjustment = %v W, want 500", got)
+	}
+
+	// The adjustment expires on the wall clock.
+	now = now.Add(11 * time.Minute)
+	s.dt.Generate(s, now)
+	if got := s.getF("power_w", 0); got != free {
+		t.Errorf("power after the adjustment = %v W, want %v", got, free)
+	}
+
+	// Thermostat changes on the composed thermostat endpoint still reach Go.
+	s.dt.OnExternal(s, "thermostat", "occupiedHeatingSetpoint", 1900.0)
+	if got := s.getF("heat_sp_c", 0); got != 19 {
+		t.Errorf("heating setpoint = %v, want 19", got)
+	}
+}
+
+// Charging targets a controller stores with SetTargets show in the EVSE's state.
+func TestEvseKeepsChargingTargets(t *testing.T) {
+	s := newPhysServer(t, "evse")
+	targets := `[{"dayOfWeekForSequence":1,"chargingTargets":[{"targetTimeMinutesPastMidnight":420,"targetSoC":80}]}]`
+	s.dt.OnExternal(s, "energyEvse", "chargingTargets", targets)
+	if got := s.GetState()["charging_targets"]; got != targets {
+		t.Errorf("charging_targets = %v, want %s", got, targets)
+	}
+}

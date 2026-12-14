@@ -40,6 +40,11 @@ func powerChanges(watts, voltage float64) []AttrChange {
 		{Cluster: "electricalPowerMeasurement", Attribute: "activePower", Value: int64(watts * 1000)},
 		{Cluster: "electricalPowerMeasurement", Attribute: "rmsVoltage", Value: int64(voltage * 1000)},
 		{Cluster: "electricalPowerMeasurement", Attribute: "rmsCurrent", Value: int64(current * 1000)},
+		// Voltage and ActiveCurrent are what the Heat Pump device type requires
+		// of its Electrical Sensor (Device Library 14.5); every metered device
+		// reports them.
+		{Cluster: "electricalPowerMeasurement", Attribute: "voltage", Value: int64(voltage * 1000)},
+		{Cluster: "electricalPowerMeasurement", Attribute: "activeCurrent", Value: int64(current * 1000)},
 	}
 }
 
@@ -251,6 +256,11 @@ var deviceTypes = map[string]*deviceType{
 					until = 0
 				}
 				s.setF("enabled_until", until)
+			case "chargingTargets":
+				// The weekday schedules a controller stored with SetTargets, as JSON.
+				if text, ok := value.(string); ok {
+					s.setExtra("charging_targets", text)
+				}
 			}
 		},
 	},
@@ -360,6 +370,12 @@ var deviceTypes = map[string]*deviceType{
 			var watts float64
 			if running != 0 {
 				watts = s.getF("thermal_w", 4000) / s.getF("cop", 3.5)
+				// A Device Energy Management power adjustment from a controller
+				// caps the compressor's electrical power until it ends. The
+				// deadline is on the wall clock, like the controller's.
+				if heatpumpAdjustActive(s) {
+					watts = math.Min(watts, s.getF("adjust_w", watts))
+				}
 				s.addF("energy_wh", watts/3600.0)
 			}
 			s.setF("power_w", round1(watts))
@@ -368,7 +384,7 @@ var deviceTypes = map[string]*deviceType{
 			return changes
 		},
 		SetValue:   thermostatSetValue,
-		OnExternal: thermostatOnExternal,
+		OnExternal: heatpumpOnExternal,
 	},
 
 	"dishwasher": {
@@ -452,6 +468,33 @@ func thermostatOnExternal(s *Server, cluster, attribute string, value interface{
 		s.setF("cool_sp_c", f/100)
 	case "systemMode":
 		s.setF("system_mode", f)
+	}
+}
+
+// heatpumpAdjustActive reports whether a controller's Device Energy Management
+// power adjustment is in force: the bridge sends its end time, and 0 when it
+// ends early.
+func heatpumpAdjustActive(s *Server) bool {
+	until := s.getF("adjust_until_unix", 0)
+	return until > 0 && float64(wallNow().Unix()) < until
+}
+
+// heatpumpOnExternal follows a controller's power adjustment and, through the
+// thermostat endpoint, its setpoint and mode changes.
+func heatpumpOnExternal(s *Server, cluster, attribute string, value interface{}) {
+	if cluster != "deviceEnergyManagement" {
+		thermostatOnExternal(s, cluster, attribute, value)
+		return
+	}
+	f, ok := toFloat(value)
+	if !ok {
+		return
+	}
+	switch attribute {
+	case "adjustPowerMw":
+		s.setF("adjust_w", f/1000)
+	case "adjustUntilUnix":
+		s.setF("adjust_until_unix", f)
 	}
 }
 

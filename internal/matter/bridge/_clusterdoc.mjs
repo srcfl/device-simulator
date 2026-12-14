@@ -22,6 +22,15 @@ for (const type of types) {
   }
   const composed = (dt?.requirements ?? dt?.children ?? []).filter(r => r.element !== 'serverCluster' && r.element !== 'clientCluster').map(r => `${r.element}:${r.name} ${conf(r)}`);
   const declared = ep.state.descriptor.deviceTypeList.map(d => '0x' + d.deviceType.toString(16).padStart(4, '0'));
+  const childEndpoints = [...(ep.parts ?? [])].map(p => ({
+    id: p.id,
+    declared: p.state.descriptor.deviceTypeList.map(d => '0x' + d.deviceType.toString(16).padStart(4, '0')),
+    clusters: Object.keys(p.state).filter(k => k !== 'descriptor'),
+  }));
+  for (const p of ep.parts ?? []) for (const [id, b] of Object.entries(p.type.behaviors)) {
+    const c = b.cluster; if (!c || !c.name || enabled[c.name]) continue;
+    enabled[c.name] = Object.entries(p.state[id]?.featureMap ?? {}).filter(([, v]) => v).map(([k]) => k);
+  }
   const reqs = (dt?.requirements ?? dt?.children ?? []).filter(r => r.element === 'serverCluster');
   const rows = [];
   const seen = new Set();
@@ -33,7 +42,7 @@ for (const type of types) {
     seen.add(r.name);
   }
   for (const [name, f] of Object.entries(enabled)) if (!seen.has(name)) rows.push({ cluster: name, deviceType: 'not in device type', dtFeat: [], specFeatures: [], enabled: f });
-  out[type] = { deviceType: `${dt?.name} (0x${dtId.toString(16).padStart(4,'0')})`, revision: dt?.revision ?? ep.type.deviceRevision, composed, declared, rows };
+  out[type] = { deviceType: `${dt?.name} (0x${dtId.toString(16).padStart(4,'0')})`, revision: dt?.revision ?? ep.type.deviceRevision, composed, declared, childEndpoints, rows };
   await dev.node.close();
 }
 try { rmSync('./.clusterdoc-storage', { recursive: true, force: true }); } catch {}

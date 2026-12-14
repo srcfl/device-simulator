@@ -1,7 +1,24 @@
 // Boots every device type once to verify the factories produce a clean,
-// commissionable ServerNode. Not embedded (underscore prefix). Run with:
+// commissionable ServerNode that meets its Matter device type. Not embedded
+// (underscore prefix). Run with:
 //   node _selftest.mjs
-process.env.MATTER_LOG_LEVEL = 'fatal';
+//
+// Warnings stay on so matter.js's own device-type conformance check is seen: a
+// device that violates its device type fails the self-test. Other log lines are
+// dropped to keep the output short.
+process.env.MATTER_LOG_LEVEL = 'warn';
+const conformance = [];
+const quiet = (write) => (chunk, ...rest) => {
+  const text = String(chunk);
+  if (text.includes('DeviceTypeConformance')) {
+    conformance.push(text.trim().replace(/\s*\n\s*/g, ' | '));
+    return true;
+  }
+  return / (WARN|NOTICE|INFO) /.test(text) ? true : write(chunk, ...rest);
+};
+const rawWrites = [process.stdout.write, process.stderr.write];
+process.stdout.write = quiet(process.stdout.write.bind(process.stdout));
+process.stderr.write = quiet(process.stderr.write.bind(process.stderr));
 process.env.MATTER_STORAGE_PATH = './.selftest-storage';
 
 const { buildDevice } = await import('./lib/devices/index.mjs');
@@ -50,5 +67,8 @@ function collectCauses(e, depth = 0, out = []) {
 
 try { rmSync('./.selftest-storage', { recursive: true, force: true }); } catch {}
 
-console.log(`\n${types.length - failures}/${types.length} device types booted cleanly`);
+[process.stdout.write, process.stderr.write] = rawWrites;
+for (const c of conformance) console.log(`FAIL device type conformance: ${c}`);
+failures += conformance.length;
+console.log(`\n${Math.max(0, types.length - failures)}/${types.length} device types booted cleanly and meet their device types`);
 process.exit(failures > 0 ? 1 : 0);
