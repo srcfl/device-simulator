@@ -27,9 +27,15 @@ type Server struct {
 	// commissioning surface (populated by Start + push events)
 	pairingCode  string
 	qrCode       string
+	qrModules    []string
 	commissioned bool
 	fabricCount  int
 	bridgeUp     bool
+
+	// lastTick is the simulated time of the last physics step. The physics
+	// integrate one second per step, so callers that tick faster (the site
+	// loop runs every 500 ms) are held to one step per simulated second.
+	lastTick time.Time
 
 	phys   map[string]float64     // physics scalars (bools stored as 0/1)
 	extras map[string]interface{} // non-numeric reported values
@@ -109,6 +115,7 @@ func (s *Server) Start() error {
 	s.mu.Lock()
 	s.pairingCode = info.ManualPairingCode
 	s.qrCode = info.QRPairingCode
+	s.qrModules = info.QRModules
 	s.commissioned = info.Commissioned
 	s.fabricCount = info.FabricCount
 	s.bridgeUp = true
@@ -153,6 +160,7 @@ func (s *Server) GetState() map[string]interface{} {
 		"node_id":      s.nodeID,
 		"pairing_code": s.pairingCode,
 		"qr":           s.qrCode,
+		"qr_modules":   s.qrModules,
 		"commissioned": s.commissioned,
 		"fabric_count": s.fabricCount,
 		"bridge_up":    s.bridgeUp,
@@ -193,10 +201,26 @@ func (s *Server) GenerateValues(simTime time.Time) {
 	if !running || !bridgeUp {
 		return
 	}
+	if !s.stepDue(simTime) {
+		return
+	}
 	changes := s.dt.Generate(s, simTime)
 	if err := s.pushChanges(changes); err != nil {
 		s.addLog("error", map[string]interface{}{"op": "generate", "error": err.Error()})
 	}
+}
+
+// stepDue reports whether a simulated second has passed since the last physics
+// step, and records simTime as the step when it has. A clock that went
+// backwards (a reset simulation) steps at once.
+func (s *Server) stepDue(simTime time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.lastTick.IsZero() && simTime.After(s.lastTick) && simTime.Sub(s.lastTick) < time.Second {
+		return false
+	}
+	s.lastTick = simTime
+	return true
 }
 
 func (s *Server) pushChanges(changes []AttrChange) error {

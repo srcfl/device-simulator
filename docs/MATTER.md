@@ -125,10 +125,11 @@ in the *Add Simulator* panel when Node.js is detected.
 
 ## Built-in behavior (automation)
 
-Each device ships with physics that emulate it being used. The physics run inside the
-regular automation loop — start it with `POST /api/simulators/{id}/automation/start`
-(or the UI toggle); it is **not running by default** when a device is created. Once
-started, the device updates its Matter attributes once per second:
+Each device ships with physics that emulate it being used. A device in a site runs them
+on the site's clock while the site's simulation runs. A device outside a site runs them in
+its own automation loop: start it with `POST /api/simulators/{id}/automation/start`. It is
+**not running by default** when such a device is created. Either way, the device takes one
+physics step and updates its Matter attributes once per simulated second:
 
 - **Temperature sensor** — diurnal sine wave (20 °C ± 6 °C, warmest mid-afternoon).
 - **Light sensor** — daylight curve from sunrise (06:00) to sunset (20:00), peaking at

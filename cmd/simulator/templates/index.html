@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="/static/css/protocols/modbus.css">
     <link rel="stylesheet" href="/static/css/protocols/mqtt.css">
     <link rel="stylesheet" href="/static/css/protocols/ocpp.css">
+    <link rel="stylesheet" href="/static/css/protocols/matter.css">
 
     <!-- Application Scripts (must load before Alpine) -->
     <script src="/static/js/stores.js"></script>
@@ -460,10 +461,22 @@
                                 <path d="m9 11-2 3h3l-2 3" />
                             </svg>
                         </template>
+                        <template x-if="sim.category === 'matter'">
+                            <svg class="sim-category-icon" xmlns="http://www.w3.org/2000/svg" width="14" height="14"
+                                 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                 stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M3 10.5 12 3l9 7.5" />
+                                <path d="M5 9v11h14V9" />
+                                <path d="M10 20v-6h4v6" />
+                            </svg>
+                        </template>
                         <span class="sim-serial" x-text="sim.serial"></span>
                         <span class="protocol-badge" :class="sim.protocol" x-text="sim.protocol"></span>
                     </div>
                     <div class="sim-address">
+                        <template x-if="sim.protocol === 'matter' && sim.port">
+                            <span x-text="`${sim.label || 'Matter'} · udp ${$store.app.localIP}:${sim.port}${sim.commissioned ? ' · paired' : ''}`"></span>
+                        </template>
                         <template x-if="sim.protocol === 'modbus'">
                             <template x-if="sim.port">
                                 <span x-text="`${sim.mdns_hostname ? sim.mdns_hostname + '.local' : $store.app.localIP}:${sim.port + $store.app.modbusDisplayOffset}`"></span>
@@ -970,6 +983,22 @@
                                     </div>
                                 </template>
 
+                                <!-- Matter: what it is and whether a controller has paired it -->
+                                <template x-if="sim.protocol === 'matter'">
+                                    <div class="member-controls">
+                                        <div class="member-control-row">
+                                            <span class="control-label">Type</span>
+                                            <span class="control-value" x-text="sim.label || sim.device_type || 'Matter'"></span>
+                                        </div>
+                                        <div class="member-control-row">
+                                            <span class="control-label">Pairing</span>
+                                            <span class="control-value"
+                                                  :style="sim.commissioned ? 'color: var(--color-primary);' : 'color: var(--color-warning);'"
+                                                  x-text="sim.commissioned ? `Paired (${sim.fabric_count || 0})` : `Code ${sim.pairing_code || '—'}`"></span>
+                                        </div>
+                                    </div>
+                                </template>
+
                                 <!-- Modbus Controls -->
                                 <template x-if="sim.protocol === 'modbus'">
                                     <div class="member-controls">
@@ -1376,7 +1405,23 @@
                             </div>
                         </template>
 
-                        <!-- Profile Selector - editable when offline -->
+                        <!-- Matter: device type and UDP port -->
+                        <template x-if="$store.app.selectedProtocol === 'matter'">
+                            <div class="config-item">
+                                <label>Matter Device</label>
+                                <div class="value" x-text="$store.simulator.data?.state?.label || $store.simulator.data?.matter_type"></div>
+                            </div>
+                        </template>
+                        <template x-if="$store.app.selectedProtocol === 'matter'">
+                            <div class="config-item">
+                                <label>Matter Port (UDP)</label>
+                                <div class="value" :style="$store.simulator.data?.running ? '' : 'color: var(--text-muted);'"
+                                     x-text="$store.simulator.data?.port || 'Not allocated'"></div>
+                            </div>
+                        </template>
+
+                        <!-- Profile Selector - editable when offline (Matter devices have none) -->
+                        <template x-if="$store.app.selectedProtocol !== 'matter'">
                         <div class="config-item">
                             <label>Profile</label>
                             <template x-if="!$store.simulator.data?.running">
@@ -1390,6 +1435,7 @@
                                 <div class="value live" x-text="localProfile"></div>
                             </template>
                         </div>
+                        </template>
 
                         <!-- Connected Site (for inverters only) -->
                         <template x-if="$store.app.selectedProtocol === 'modbus' && $store.simulator.data?.category === 'inverter'">
@@ -1619,10 +1665,189 @@
                             </div>
                         </div>
                     </template>
+
+                    <!-- Matter Controls: the device's own side (what happens in the home) -->
+                    <template x-if="$store.app.selectedProtocol === 'matter'">
+                        <div class="auto-row" x-data="matterDevice()">
+                            <div class="matter-controls">
+                                <template x-if="kind === 'smartplug'">
+                                    <div class="matter-controls">
+                                        <div class="control-group">
+                                            <span class="control-group-label">Output</span>
+                                            <div class="toggle-switch">
+                                                <div class="toggle-switch-track" :class="{ 'on': n('on') !== 0 }"
+                                                     @click="set('on', n('on') === 0)">
+                                                    <div class="toggle-switch-thumb"></div>
+                                                </div>
+                                                <span class="toggle-switch-status" :class="n('on') !== 0 ? 'running' : 'stopped'"
+                                                      x-text="n('on') !== 0 ? 'On' : 'Off'"></span>
+                                            </div>
+                                        </div>
+                                        <div class="matter-field">
+                                            <label>Load when on (W)</label>
+                                            <input type="number" min="0" step="50" :value="n('load_w')"
+                                                   @change="set('load_w', parseFloat($event.target.value))">
+                                        </div>
+                                    </div>
+                                </template>
+
+                                <template x-if="kind === 'evse'">
+                                    <div class="matter-controls">
+                                        <div class="control-group">
+                                            <span class="control-group-label">Car plugged in</span>
+                                            <div class="toggle-switch">
+                                                <div class="toggle-switch-track" :class="{ 'on': n('session') > 0 }"
+                                                     @click="set('plugged', n('session') === 0)">
+                                                    <div class="toggle-switch-thumb"></div>
+                                                </div>
+                                                <span class="toggle-switch-status" :class="n('session') > 0 ? 'running' : 'stopped'"
+                                                      x-text="n('session') > 0 ? 'Yes' : 'No'"></span>
+                                            </div>
+                                        </div>
+                                        <div class="control-group">
+                                            <span class="control-group-label">Car wants to charge</span>
+                                            <div class="toggle-switch">
+                                                <div class="toggle-switch-track" :class="{ 'on': n('session') === 3 }"
+                                                     @click="n('session') > 0 && set('charging', n('session') !== 3)">
+                                                    <div class="toggle-switch-thumb"></div>
+                                                </div>
+                                                <span class="toggle-switch-status" :class="n('session') === 3 ? 'running' : 'stopped'"
+                                                      x-text="n('session') === 3 ? 'Charging' : (n('supply_enabled', 1) ? 'No' : 'Refused: supply disabled')"></span>
+                                            </div>
+                                        </div>
+                                        <div class="matter-field">
+                                            <label>Max current (A, up to 32)</label>
+                                            <input type="number" min="0" max="32" step="1" :value="n('max_current_a', 32)"
+                                                   @change="set('max_current_a', parseFloat($event.target.value))">
+                                        </div>
+                                    </div>
+                                </template>
+
+                                <template x-if="kind === 'thermostat' || kind === 'heatpump'">
+                                    <div class="matter-controls">
+                                        <div class="matter-field">
+                                            <label>Heating setpoint (°C)</label>
+                                            <input type="number" step="0.5" :value="n('heat_sp_c')"
+                                                   @change="set('heating_setpoint_c', parseFloat($event.target.value))">
+                                        </div>
+                                        <div class="matter-field">
+                                            <label>Cooling setpoint (°C)</label>
+                                            <input type="number" step="0.5" :value="n('cool_sp_c')"
+                                                   @change="set('cooling_setpoint_c', parseFloat($event.target.value))">
+                                        </div>
+                                        <div class="matter-field">
+                                            <label>Mode</label>
+                                            <select @change="set('system_mode', parseInt($event.target.value))">
+                                                <template x-for="m in [0, 1, 3, 4]" :key="m">
+                                                    <option :value="m" :selected="n('system_mode', 4) === m" x-text="modeName(m)"></option>
+                                                </template>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </template>
+
+                                <template x-if="kind === 'tempsensor' || kind === 'lightsensor'">
+                                    <div class="matter-controls">
+                                        <div class="matter-field">
+                                            <label x-text="kind === 'tempsensor' ? 'Temperature (°C)' : 'Illuminance (lx)'"></label>
+                                            <input type="number" :step="kind === 'tempsensor' ? 0.5 : 100"
+                                                   :value="kind === 'tempsensor' ? n('temperature_c') : n('lux')"
+                                                   @change="set('value', parseFloat($event.target.value))">
+                                        </div>
+                                        <button class="btn btn-secondary btn-sm" :disabled="!n('override')" @click="set('auto', true)">
+                                            Back to the curve
+                                        </button>
+                                    </div>
+                                </template>
+
+                                <template x-if="kind === 'dishwasher' || kind === 'laundrywasher'">
+                                    <div class="matter-controls">
+                                        <button class="btn btn-primary btn-sm" :disabled="n('running') !== 0" @click="set('start', true)">Start cycle</button>
+                                        <button class="btn btn-secondary btn-sm" :disabled="n('running') === 0" @click="set('stop', true)">Stop</button>
+                                    </div>
+                                </template>
+
+                                <template x-if="kind === 'pricefeed'">
+                                    <div class="matter-controls">
+                                        <div class="matter-field">
+                                            <label>Fixed price (SEK/kWh)</label>
+                                            <input type="number" min="0" step="0.05" placeholder="curve"
+                                                   :value="n('fixed_sek', -1) >= 0 ? n('fixed_sek') : ''"
+                                                   @change="$event.target.value === '' ? set('price_sek', null) : set('price_sek', parseFloat($event.target.value))">
+                                        </div>
+                                        <button class="btn btn-secondary btn-sm" :disabled="n('fixed_sek', -1) < 0" @click="set('price_sek', null)">
+                                            Use the day-ahead curve
+                                        </button>
+                                        <div class="matter-field">
+                                            <label>Curve base (SEK/kWh)</label>
+                                            <input type="number" step="0.05" :value="n('base_sek', 1)"
+                                                   @change="set('base_sek', parseFloat($event.target.value))">
+                                        </div>
+                                        <div class="matter-field">
+                                            <label>Curve spread (SEK/kWh)</label>
+                                            <input type="number" min="0" step="0.05" :value="n('spread_sek', 0.8)"
+                                                   @change="set('spread_sek', parseFloat($event.target.value))">
+                                        </div>
+                                    </div>
+                                </template>
+
+                                <template x-if="kind === 'sitemeter'">
+                                    <div class="matter-note">The site feeds this meter its net power at the grid connection every tick; it has no controls of its own.</div>
+                                </template>
+                            </div>
+                        </div>
+                    </template>
                 </div>
 
+                <!-- Matter: pairing, what the device is, and what a controller can do with it -->
+                <template x-if="$store.app.selectedProtocol === 'matter'">
+                    <div class="section" x-data="matterDevice()">
+                        <div class="section-title">Matter Pairing</div>
+                        <div class="matter-pairing">
+                            <template x-if="qrSvg">
+                                <div class="matter-qr" x-html="qrSvg"></div>
+                            </template>
+                            <div class="matter-pairing-details">
+                                <div :style="pairingStatus.style" x-text="pairingStatus.text"></div>
+                                <template x-if="state.pairing_code">
+                                    <div style="display: flex; align-items: center; gap: 8px;">
+                                        <span class="matter-code" x-text="pairingCode"></span>
+                                        <button class="copy-btn" @click="navigator.clipboard.writeText(state.pairing_code)" title="Copy the manual pairing code">
+                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                                            </svg>
+                                        </button>
+                                    </div>
+                                </template>
+                                <div class="matter-meta">
+                                    <div><strong>Device type:</strong> <span x-text="info.deviceType"></span></div>
+                                    <div x-show="info.since"><strong>Since Matter:</strong> <span x-text="info.since"></span> (data model 1.6.1, matter.js 0.18.2)</div>
+                                    <div x-show="info.controllers"><strong>A controller can:</strong> <span x-text="info.controllers"></span></div>
+                                    <div><strong>QR payload:</strong> <span style="font-family: var(--font-mono, monospace);" x-text="state.qr || '—'"></span></div>
+                                    <div>Test vendor 0xFFF1: Home Assistant asks to accept an uncertified device.</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </template>
+
+                <template x-if="$store.app.selectedProtocol === 'matter'">
+                    <div class="section" x-data="matterDevice()">
+                        <div class="section-title" x-text="`${state.label || 'Matter Device'} State`"></div>
+                        <div class="state-grid">
+                            <template x-for="card in stateCards" :key="card.label">
+                                <div class="state-card" :class="{ 'highlight': card.highlight }">
+                                    <div class="state-label" x-text="card.label"></div>
+                                    <div class="state-value" :style="card.colorStyle || ''" x-text="card.value"></div>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </template>
+
                 <!-- State Section (MQTT/OCPP) -->
-                <template x-if="$store.app.selectedProtocol !== 'modbus'">
+                <template x-if="$store.app.selectedProtocol === 'mqtt' || $store.app.selectedProtocol === 'ocpp'">
                     <div class="section" x-data="$store.app.selectedProtocol === 'mqtt' ? mqttState() : ocppState()">
                         <div class="section-title" x-text="$store.app.selectedProtocol === 'mqtt' ? 'V2X Charger State' : 'OCPP Charger State'"></div>
                         <div class="state-grid">
@@ -1886,7 +2111,7 @@
                 <!-- Logs Section -->
                 <div class="section" x-data="logsViewer()">
                     <div class="section-title" style="display: flex; align-items: center; justify-content: space-between;">
-                        <span x-text="$store.app.selectedProtocol === 'modbus' ? 'Modbus Log' : ($store.app.selectedProtocol === 'mqtt' ? 'MQTT Log' : 'OCPP Log')"></span>
+                        <span x-text="({ modbus: 'Modbus Log', mqtt: 'MQTT Log', ocpp: 'OCPP Log', matter: 'Matter Log' })[$store.app.selectedProtocol] || 'Log'"></span>
                         <button class="copy-btn" :class="{ 'copied': copySuccess }" @click="copyLogs()" title="Copy logs to clipboard">
                             <svg x-show="!copySuccess" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>

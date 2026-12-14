@@ -4497,7 +4497,10 @@ func runSiteSimulationLoop(site *Site, stopChan chan struct{}) {
 				category := sim.Category
 				sim.mu.RUnlock()
 
-				if category != "inverter" {
+				// Inverters and Matter devices run their physics on the site's
+				// clock; a Matter device has no automation of its own inside a
+				// site, so without this tick it would never measure or publish.
+				if category != "inverter" && category != "matter" {
 					continue
 				}
 				if running && deviceOn {
@@ -4535,7 +4538,7 @@ func runSiteSimulationLoop(site *Site, stopChan chan struct{}) {
 
 // generateValuesForSite generates values for a simulator using site's simulation time
 func generateValuesForSite(sim *Simulator, simTime time.Time, scenario string) {
-	if sim.Category != "inverter" {
+	if sim.Category != "inverter" && sim.Category != "matter" {
 		return
 	}
 	// Handle different protocols

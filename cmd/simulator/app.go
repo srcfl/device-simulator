@@ -642,6 +642,11 @@ func (a *App) SetState(id int, key string, value interface{}) error {
 		if sim.OCPPServer != nil {
 			err = sim.OCPPServer.SetValue(key, value)
 		}
+	case "matter":
+		if sim.MatterServer == nil {
+			return fmt.Errorf("matter device not initialized")
+		}
+		err = sim.MatterServer.SetValue(key, value)
 	default:
 		return fmt.Errorf("state changes not supported for this protocol")
 	}

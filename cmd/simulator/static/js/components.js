@@ -720,6 +720,218 @@ document.addEventListener('alpine:init', () => {
         }
     }));
 
+    // Matter device: what it is in Matter terms, how to pair it, its live values
+    // and the controls its device type takes. Controls post a key to
+    // /api/simulators/{id}/state, which the Go device type turns into Matter
+    // attribute writes. "Since" = the Matter release that introduced the device
+    // type, so a controller needs at least that release (Device Library 1.6.1).
+    Alpine.data('matterDevice', () => ({
+        inputs: {},
+
+        types: {
+            tempsensor: { deviceType: 'Temperature Sensor (0x0302)', since: '1.0',
+                controllers: 'Read and subscribe to the temperature.' },
+            lightsensor: { deviceType: 'Light Sensor (0x0106)', since: '1.0',
+                controllers: 'Read and subscribe to the illuminance.' },
+            smartplug: { deviceType: 'On/Off Plug-in Unit (0x010A) + Electrical Sensor (0x0510)', since: '1.0, metering 1.3',
+                controllers: 'On, Off, Toggle; read power and energy.' },
+            evse: { deviceType: 'EVSE (0x050C) + Electrical Sensor, Power Source, Device Energy Management', since: '1.3',
+                controllers: 'EnableCharging (with a current limit and an end time), Disable; SetTargets, GetTargets, ClearTargets; read state, power and energy.' },
+            thermostat: { deviceType: 'Thermostat (0x0301)', since: '1.0',
+                controllers: 'Write the heating and cooling setpoints and the system mode; read the room temperature.' },
+            heatpump: { deviceType: 'Heat Pump (0x0309) + Electrical Sensor, Power Source, Device Energy Management; Thermostat on endpoint 2', since: '1.4',
+                controllers: 'PowerAdjustRequest (cap the power for a while), CancelPowerAdjustRequest; setpoints and mode on the thermostat endpoint; read power and energy.' },
+            dishwasher: { deviceType: 'Dishwasher (0x0075)', since: '1.2',
+                controllers: 'Read the operational state and the time left.' },
+            laundrywasher: { deviceType: 'Laundry Washer (0x0073)', since: '1.2',
+                controllers: 'Read the operational state and the time left.' },
+            sitemeter: { deviceType: 'Electrical Meter (0x0514) + Electrical Sensor', since: '1.5',
+                controllers: "Read the site's power and its imported and exported energy." },
+            pricefeed: { deviceType: 'Electrical Energy Tariff (0x0513)', since: '1.5',
+                controllers: 'Read the current price and a 14-hour forecast in quarter-hours; GetDetailedPriceRequest.' },
+        },
+
+        get sim() {
+            return Alpine.store('simulator').data || {};
+        },
+
+        get state() {
+            return this.sim.state || {};
+        },
+
+        get kind() {
+            return this.state.device_type || (this.sim.matter_type || '').replace(/^matter_/, '');
+        },
+
+        get info() {
+            return this.types[this.kind] || { deviceType: this.state.label || this.kind, since: '', controllers: '' };
+        },
+
+        get pairingCode() {
+            const c = this.state.pairing_code || '';
+            return c.length === 11 ? `${c.slice(0, 4)}-${c.slice(4, 7)}-${c.slice(7)}` : c;
+        },
+
+        get pairingStatus() {
+            if (!this.sim.running) return { text: 'Device stopped: start it to pair', style: 'color: var(--text-muted);' };
+            if (!this.state.bridge_up) return { text: 'Matter bridge not running', style: 'color: var(--text-muted);' };
+            if (!this.state.commissioned) return { text: 'Not paired: add it with the code below', style: 'color: var(--color-warning);' };
+            const n = this.state.fabric_count || 0;
+            return { text: `Paired with ${n} controller${n === 1 ? '' : 's'}`, style: 'color: var(--color-primary);' };
+        },
+
+        // The QR code as one SVG path, a unit square per dark module, inside a
+        // 4-module quiet zone. Built as a string: Alpine templates do not work
+        // inside an <svg>. The modules are only '0' and '1', so nothing is injected.
+        get qrSvg() {
+            const rows = this.state.qr_modules || [];
+            if (rows.length === 0) return '';
+            const size = rows.length + 8;
+            let d = '';
+            rows.forEach((row, y) => {
+                [...row].forEach((bit, x) => {
+                    if (bit === '1') d += `M${x + 4} ${y + 4}h1v1h-1z`;
+                });
+            });
+            return `<svg viewBox="0 0 ${size} ${size}" width="100%" height="100%" shape-rendering="crispEdges" role="img" aria-label="Matter pairing QR code"><rect width="${size}" height="${size}" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+        },
+
+        n(key, def = 0) {
+            const v = this.state[key];
+            return typeof v === 'number' ? v : def;
+        },
+
+        watts(w) {
+            return Math.abs(w) >= 1000 ? `${(w / 1000).toFixed(2)} kW` : `${w.toFixed(0)} W`;
+        },
+
+        kwh(wh) {
+            return `${(wh / 1000).toFixed(3)} kWh`;
+        },
+
+        clock(unix) {
+            return unix > 0 ? new Date(unix * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—';
+        },
+
+        modeName(m) {
+            return { 0: 'Off', 1: 'Auto', 3: 'Cool', 4: 'Heat' }[m] || `Mode ${m}`;
+        },
+
+        get chargingTargets() {
+            try {
+                return JSON.parse(this.state.charging_targets || '[]');
+            } catch {
+                return [];
+            }
+        },
+
+        get stateCards() {
+            const on = this.n('on') !== 0;
+            switch (this.kind) {
+            case 'tempsensor':
+                return [
+                    { label: 'Temperature', value: `${this.n('temperature_c').toFixed(1)} °C`, highlight: true },
+                    { label: 'Source', value: this.n('override') ? 'Set by hand' : 'Daily curve' },
+                ];
+            case 'lightsensor':
+                return [
+                    { label: 'Illuminance', value: `${this.n('lux').toFixed(0)} lx`, highlight: true },
+                    { label: 'Source', value: this.n('override') ? 'Set by hand' : 'Daylight curve' },
+                ];
+            case 'smartplug':
+                return [
+                    { label: 'Output', value: on ? 'On' : 'Off', highlight: true, colorStyle: on ? 'color: var(--color-primary);' : 'color: var(--text-muted);' },
+                    { label: 'Power', value: this.watts(this.n('power_w', on ? this.n('load_w') : 0)), highlight: true },
+                    { label: 'Load when on', value: this.watts(this.n('load_w')) },
+                    { label: 'Energy', value: this.kwh(this.n('energy_wh')) },
+                ];
+            case 'evse': {
+                const session = { 0: 'No car', 2: 'Car plugged in', 3: 'Charging' }[this.n('session')] || '—';
+                const supply = this.n('supply_enabled', 1) !== 0;
+                const targets = this.chargingTargets;
+                return [
+                    { label: 'State', value: session, highlight: true },
+                    { label: 'Power', value: this.watts(this.n('power_w')), highlight: true },
+                    { label: 'Supply', value: supply ? 'Enabled' : 'Disabled by a controller', colorStyle: supply ? '' : 'color: var(--color-warning);' },
+                    { label: 'Max current', value: `${this.n('max_current_a', 32).toFixed(1)} A` },
+                    { label: 'Enabled until', value: this.clock(this.n('enabled_until')) },
+                    { label: 'Session energy', value: this.kwh(this.n('session_wh')) },
+                    { label: 'Total energy', value: this.kwh(this.n('energy_wh')) },
+                    { label: 'Charging targets', value: targets.length ? `${targets.length} day schedule${targets.length === 1 ? '' : 's'}` : 'None' },
+                ];
+            }
+            case 'thermostat':
+            case 'heatpump': {
+                const cards = [
+                    { label: 'Room', value: `${this.n('local_c').toFixed(1)} °C`, highlight: true },
+                    { label: 'Outdoor', value: `${this.n('ambient_c').toFixed(1)} °C` },
+                    { label: 'Heating setpoint', value: `${this.n('heat_sp_c').toFixed(1)} °C` },
+                    { label: 'Cooling setpoint', value: `${this.n('cool_sp_c').toFixed(1)} °C` },
+                    { label: 'Mode', value: this.modeName(this.n('system_mode', 4)) },
+                ];
+                if (this.kind === 'heatpump') {
+                    const until = this.n('adjust_until_unix');
+                    const active = until > Date.now() / 1000;
+                    cards.push(
+                        { label: 'Power', value: this.watts(this.n('power_w')), highlight: true },
+                        { label: 'Energy', value: this.kwh(this.n('energy_wh')) },
+                        { label: 'COP', value: this.n('cop', 3.5).toFixed(1) },
+                        { label: 'Power adjustment', value: active ? `At most ${this.watts(this.n('adjust_w'))} until ${this.clock(until)}` : 'None',
+                          colorStyle: active ? 'color: var(--color-warning);' : '' },
+                    );
+                }
+                return cards;
+            }
+            case 'dishwasher':
+            case 'laundrywasher': {
+                const running = this.n('running') !== 0;
+                return [
+                    { label: 'State', value: running ? 'Running' : 'Stopped', highlight: true, colorStyle: running ? 'color: var(--color-primary);' : 'color: var(--text-muted);' },
+                    { label: 'Time left', value: running ? `${Math.ceil(this.n('countdown') / 60)} min` : '—' },
+                    { label: 'Cycle length', value: `${Math.round(this.n('cycle_len') / 60)} min` },
+                ];
+            }
+            case 'sitemeter': {
+                const p = this.n('power_w');
+                return [
+                    { label: p >= 0 ? 'Site import' : 'Site export', value: this.watts(Math.abs(p)), highlight: true },
+                    { label: 'Imported', value: this.kwh(this.n('import_wh')) },
+                    { label: 'Exported', value: this.kwh(this.n('export_wh')) },
+                ];
+            }
+            case 'pricefeed': {
+                const fixed = this.n('fixed_sek', -1) >= 0;
+                return [
+                    { label: 'Price now', value: `${this.n('price_now_sek').toFixed(2)} SEK/kWh`, highlight: true },
+                    { label: 'Price source', value: fixed ? 'Fixed price' : 'Day-ahead curve' },
+                    { label: 'Curve base', value: `${this.n('base_sek', 1).toFixed(2)} SEK/kWh` },
+                    { label: 'Curve spread', value: `${this.n('spread_sek', 0.8).toFixed(2)} SEK/kWh` },
+                    { label: 'Period', value: '15 min' },
+                ];
+            }
+            default:
+                return Object.entries(this.state)
+                    .filter(([, v]) => typeof v === 'number')
+                    .map(([k, v]) => ({ label: k, value: String(v) }));
+            }
+        },
+
+        input(key, def) {
+            return this.inputs[key] ?? def;
+        },
+
+        async set(key, value) {
+            const store = Alpine.store('simulator');
+            await store.setState(key, value);
+            delete this.inputs[key];
+        },
+
+        async setNumber(key) {
+            const v = parseFloat(this.inputs[key]);
+            if (!Number.isNaN(v)) await this.set(key, v);
+        },
+    }));
+
     // OCPP Debug
     Alpine.data('ocppDebug', () => ({
         copySuccess: false,

@@ -25,12 +25,13 @@ type DeviceConfig struct {
 // CommissioningInfo holds the pairing details returned by the bridge after a
 // ServerNode is created, plus its live commissioning status.
 type CommissioningInfo struct {
-	NodeID            string `json:"nodeId"`
-	ManualPairingCode string `json:"manualPairingCode"`
-	QRPairingCode     string `json:"qrPairingCode"` // "MT:..." payload, render as QR client-side
-	Port              int    `json:"port"`
-	Commissioned      bool   `json:"commissioned"`
-	FabricCount       int    `json:"fabricCount"`
+	NodeID            string   `json:"nodeId"`
+	ManualPairingCode string   `json:"manualPairingCode"`
+	QRPairingCode     string   `json:"qrPairingCode"` // "MT:..." payload, render as QR client-side
+	QRModules         []string `json:"qrModules"`     // the QR code's 21 rows, '1' = dark module
+	Port              int      `json:"port"`
+	Commissioned      bool     `json:"commissioned"`
+	FabricCount       int      `json:"fabricCount"`
 }
 
 // AttrChange is a single Matter attribute write pushed from Go to the bridge.
