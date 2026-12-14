@@ -300,10 +300,10 @@ func TestPriceFeedPublishesCurrentPriceAndForecast(t *testing.T) {
 	if !ok {
 		t.Fatal("no currentPrice published")
 	}
-	hour := now.Truncate(time.Hour)
+	quarter := time.Date(2026, 12, 14, 12, 30, 0, 0, time.UTC)
 	p := cur.Value.(map[string]interface{})
-	if p["periodStart"] != hour.Unix() || p["periodEnd"] != hour.Add(time.Hour).Unix()-1 {
-		t.Errorf("current period = %v..%v, want the hour from %v", p["periodStart"], p["periodEnd"], hour)
+	if p["periodStart"] != quarter.Unix() || p["periodEnd"] != quarter.Add(15*time.Minute).Unix()-1 {
+		t.Errorf("current period = %v..%v, want the quarter-hour from %v", p["periodStart"], p["periodEnd"], quarter)
 	}
 
 	fc, ok := findChange(changes, "commodityPrice", "priceForecast")
@@ -311,8 +311,8 @@ func TestPriceFeedPublishesCurrentPriceAndForecast(t *testing.T) {
 		t.Fatal("no priceForecast published")
 	}
 	list := fc.Value.([]map[string]interface{})
-	if len(list) != pricefeedForecastHours || len(list) > 56 {
-		t.Fatalf("forecast has %d entries, want %d (spec max 56)", len(list), pricefeedForecastHours)
+	if len(list) != 56 {
+		t.Fatalf("forecast has %d entries, want the spec's maximum of 56 quarter-hours", len(list))
 	}
 	// The spec: each entry starts after the previous one ends.
 	prevEnd := p["periodEnd"].(int64)
@@ -323,12 +323,20 @@ func TestPriceFeedPublishesCurrentPriceAndForecast(t *testing.T) {
 		if e["price"].(int64) < 0 {
 			t.Errorf("forecast[%d] price %v is negative", i, e["price"])
 		}
+		if e["periodEnd"].(int64)-e["periodStart"].(int64) != 15*60-1 {
+			t.Fatalf("forecast[%d] is not a quarter-hour: %v..%v", i, e["periodStart"], e["periodEnd"])
+		}
 		prevEnd = e["periodEnd"].(int64)
 	}
 
-	// The same hour is published once.
-	if again := s.dt.Generate(s, now.Add(10*time.Minute)); again != nil {
-		t.Errorf("republished within the hour: %v", again)
+	// The same quarter-hour is published once; the next one is published anew.
+	now = now.Add(5 * time.Minute) // 12:39
+	if again := s.dt.Generate(s, now); again != nil {
+		t.Errorf("republished within the quarter-hour: %v", again)
+	}
+	now = now.Add(6 * time.Minute) // 12:45
+	if next := s.dt.Generate(s, now); next == nil {
+		t.Error("the 12:45 quarter-hour was not published")
 	}
 
 	// A fixed price applies to every period at once, in öre.
