@@ -30,7 +30,9 @@ sudo apt install libgtk-3-0 libwebkit2gtk-4.0-37  # Debian/Ubuntu
 ./linux/device-simulator.sh
 ```
 
-**Windows:** Unzip and run `device-simulator.exe --desktop`
+**Windows:** Unzip and double-click `device-simulator.exe` — the desktop window opens automatically (WebView2 auto-installs if needed).
+
+> **Run headless on Windows?** Open a terminal and run `device-simulator.exe --desktop=false`, then browse to <http://localhost:8762>. (The released `.exe` is a GUI build, so it does not print to the console; the web dashboard is the interface. For console logs, use Docker or `make build-windows-server`.)
 
 The app auto-updates when new versions are available.
 
@@ -112,7 +114,7 @@ All simulators are accessible through a unified API:
 GET  /api/simulators                        # List all simulators
 POST /api/simulators                        # Create simulator (Modbus/MQTT/OCPP/Matter types)
 GET  /api/simulators/{id}                   # Get simulator details
-POST /api/simulators/{id}/config            # Update serial/slave ID
+POST /api/simulators/{id}/config            # Serial, slave ID, OCPP URL, ems_control, command_response_s
 POST /api/simulators/{id}/state             # Control device state {key, value} (see docs/MATTER.md)
 GET  /api/matter/status                     # Matter availability (Node.js detection)
 GET  /api/simulators/{id}/registers         # Get all registers
@@ -126,6 +128,12 @@ POST /api/simulators/{id}/automation/stop   # Stop data generation
 POST /api/simulators/{id}/automation/config # Configure time multiplier
 GET  /health                                # Health check (always 42... I mean OK)
 ```
+
+## Headless runs
+
+`simulator run -spec house.json -port-base 18700 -out run/` builds one house
+from a JSON spec, runs a timeline of events and records it once a second, for
+an EMS's automated tests. See [docs/HEADLESS_RUN.md](docs/HEADLESS_RUN.md).
 
 ## Configuration
 
