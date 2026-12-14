@@ -171,3 +171,81 @@ func TestPasscodeAndDiscriminatorStableAndValid(t *testing.T) {
 		}
 	}
 }
+
+// A Matter controller's EnableCharging/Disable reach the Go side as
+// fabric-sourced attribute changes; the simulated charger must follow them.
+func TestEvseFollowsMatterControllerCommands(t *testing.T) {
+	s := newPhysServer(t, "evse")
+	now := time.Now()
+	s.dt.SetValue(s, "plugged", true)
+
+	// Disable: a plugged car must not charge, and the UI cannot override it.
+	s.dt.OnExternal(s, "energyEvse", "supplyState", float64(evseSupplyDisabled))
+	s.dt.SetValue(s, "charging", true)
+	if got := s.getF("session", 0); got != 2 {
+		t.Fatalf("session after Disable + charging = %v, want 2 (plugged, not charging)", got)
+	}
+	s.dt.Generate(s, now)
+	if got := s.getF("power_w", -1); got != 0 {
+		t.Errorf("power while disabled = %v W, want 0", got)
+	}
+
+	// EnableCharging at 10 A (values arrive as JSON numbers, current in mA).
+	s.dt.OnExternal(s, "energyEvse", "maximumChargeCurrent", float64(10_000))
+	s.dt.OnExternal(s, "energyEvse", "supplyState", float64(evseSupplyChargingEnabled))
+	changes := s.dt.Generate(s, now)
+	if c, ok := findChange(changes, "energyEvse", "state"); !ok || c.Value.(int) != 3 {
+		t.Errorf("state after EnableCharging = %v, want 3 (charging)", c.Value)
+	}
+	if got, want := s.getF("power_w", 0), 10*mainsVoltage; got != want {
+		t.Errorf("power at 10 A = %v W, want %v", got, want)
+	}
+
+	// A limit above the charger's rating is capped at the hardware maximum.
+	s.dt.OnExternal(s, "energyEvse", "maximumChargeCurrent", float64(80_000))
+	if got := s.getF("max_current_a", 0); got != evseHardwareMaxA {
+		t.Errorf("max_current_a = %v, want hardware cap %v", got, evseHardwareMaxA)
+	}
+
+	// Below 6 A the car pauses: charging state, but no power.
+	s.dt.OnExternal(s, "energyEvse", "maximumChargeCurrent", float64(4_000))
+	s.dt.Generate(s, now)
+	if got := s.getF("power_w", -1); got != 0 {
+		t.Errorf("power at 4 A = %v W, want 0 (below IEC 61851 minimum)", got)
+	}
+}
+
+func TestEvseEnableExpiresOnWallClock(t *testing.T) {
+	s := newPhysServer(t, "evse")
+	real := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	wallNow = func() time.Time { return real }
+	t.Cleanup(func() { wallNow = time.Now })
+
+	s.dt.SetValue(s, "plugged", true)
+	s.dt.OnExternal(s, "energyEvse", "chargingEnabledUntil", float64(real.Add(time.Hour).Unix()))
+	s.dt.OnExternal(s, "energyEvse", "supplyState", float64(evseSupplyChargingEnabled))
+
+	// Simulated time far ahead must not expire a wall-clock deadline.
+	s.dt.Generate(s, real.Add(48*time.Hour))
+	if got := s.getF("session", 0); got != 3 {
+		t.Fatalf("session before deadline = %v, want 3", got)
+	}
+
+	real = real.Add(time.Hour)
+	changes := s.dt.Generate(s, real)
+	if c, ok := findChange(changes, "energyEvse", "supplyState"); !ok || c.Value.(int) != evseSupplyDisabled {
+		t.Errorf("supplyState at deadline = %v, want %d (Disabled)", c.Value, evseSupplyDisabled)
+	}
+	if got := s.getF("session", 0); got != 2 {
+		t.Errorf("session after deadline = %v, want 2 (plugged, paused)", got)
+	}
+
+	// null ChargingEnabledUntil = no deadline.
+	s.dt.OnExternal(s, "energyEvse", "chargingEnabledUntil", nil)
+	s.dt.OnExternal(s, "energyEvse", "supplyState", float64(evseSupplyChargingEnabled))
+	real = real.Add(1000 * time.Hour)
+	s.dt.Generate(s, real)
+	if got := s.getF("session", 0); got != 3 {
+		t.Errorf("session with no deadline = %v, want 3", got)
+	}
+}

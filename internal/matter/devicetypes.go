@@ -42,6 +42,24 @@ func powerChanges(watts, voltage float64) []AttrChange {
 
 const mainsVoltage = 230.0
 
+// EVSE limits. A charger cannot go above its hardware rating, and IEC 61851
+// gives 6 A as the lowest current an EV accepts: below it the car pauses.
+const (
+	evseHardwareMaxA = 32.0
+	evseMinChargeA   = 6.0
+)
+
+// Matter EnergyEvse SupplyState values (Matter 1.6 § 9.3.7.6).
+const (
+	evseSupplyDisabled        = 0
+	evseSupplyChargingEnabled = 1
+	evseSupplyEnabled         = 5
+)
+
+// wallNow is the real clock. A controller's ChargingEnabledUntil is a wall-clock
+// deadline, so it expires on real time even when the site runs simulated time.
+var wallNow = time.Now
+
 var deviceTypes = map[string]*deviceType{
 	"tempsensor": {
 		Key: "tempsensor", SimType: "matter_tempsensor", Label: "Temperature Sensor", Icon: "🌡️", SerialTag: "TS",
@@ -151,20 +169,30 @@ var deviceTypes = map[string]*deviceType{
 	"evse": {
 		Key: "evse", SimType: "matter_evse", Label: "EVSE Charger", Icon: "🚗", SerialTag: "EV",
 		MatterDefaults: map[string]float64{"minimumChargeCurrent": 6000, "maximumChargeCurrent": 32000},
-		InitPhys:       map[string]float64{"session": 0, "max_current_a": 32, "energy_wh": 0, "session_wh": 0},
+		// supply_enabled mirrors SupplyState; enabled_until is the controller's
+		// ChargingEnabledUntil in Unix seconds (0 = no deadline).
+		InitPhys: map[string]float64{"session": 0, "max_current_a": 32, "energy_wh": 0, "session_wh": 0,
+			"supply_enabled": 1, "enabled_until": 0},
 		Generate: func(s *Server, t time.Time) []AttrChange {
+			var changes []AttrChange
+			if until := s.getF("enabled_until", 0); until > 0 && s.getBool("supply_enabled", true) &&
+				float64(wallNow().Unix()) >= until {
+				// The controller's enable expired: stop like a real EVSE would.
+				evseSetSupply(s, false)
+				changes = append(changes, AttrChange{Cluster: "energyEvse", Attribute: "supplyState", Value: evseSupplyDisabled})
+			}
 			session := int(s.getF("session", 0)) // 0 unplugged, 2 plugged, 3 charging
 			var watts float64
-			if session == 3 {
+			if session == 3 && s.getF("max_current_a", 32) >= evseMinChargeA {
 				watts = s.getF("max_current_a", 32) * mainsVoltage
 				s.addF("energy_wh", watts/3600.0)
 				s.addF("session_wh", watts/3600.0)
 			}
 			s.setF("power_w", round1(watts))
-			changes := []AttrChange{
-				{Cluster: "energyEvse", Attribute: "state", Value: session},
-				{Cluster: "energyEvse", Attribute: "sessionEnergyCharged", Value: int64(s.getF("session_wh", 0) * 1000)},
-			}
+			changes = append(changes,
+				AttrChange{Cluster: "energyEvse", Attribute: "state", Value: session},
+				AttrChange{Cluster: "energyEvse", Attribute: "sessionEnergyCharged", Value: int64(s.getF("session_wh", 0) * 1000)},
+			)
 			changes = append(changes, powerChanges(watts, mainsVoltage)...)
 			changes = append(changes, energyChange(s.getF("energy_wh", 0)))
 			return changes
@@ -181,6 +209,10 @@ var deviceTypes = map[string]*deviceType{
 				return []AttrChange{{Cluster: "energyEvse", Attribute: "state", Value: int(s.getF("session", 0))}}, true
 			case "charging":
 				if toBool(value) {
+					if !s.getBool("supply_enabled", true) {
+						// A Matter controller disabled the supply: the charger refuses.
+						return nil, true
+					}
 					s.setF("session", 3)
 				} else if s.getF("session", 0) == 3 {
 					s.setF("session", 2)
@@ -188,11 +220,35 @@ var deviceTypes = map[string]*deviceType{
 				return []AttrChange{{Cluster: "energyEvse", Attribute: "state", Value: int(s.getF("session", 0))}}, true
 			case "max_current_a":
 				if f, ok := toFloat(value); ok {
-					s.setF("max_current_a", f)
+					s.setF("max_current_a", math.Max(0, math.Min(f, evseHardwareMaxA)))
 					return nil, true
 				}
 			}
 			return nil, false
+		},
+		// A Matter controller (an EMS, Home Assistant, Apple Home) drives the
+		// charger through EnableCharging and Disable. The bridge records each
+		// command in the cluster state; the charger follows it here.
+		OnExternal: func(s *Server, cluster, attribute string, value interface{}) {
+			if cluster != "energyEvse" {
+				return
+			}
+			switch attribute {
+			case "supplyState":
+				if f, ok := toFloat(value); ok {
+					evseSetSupply(s, f == evseSupplyChargingEnabled || f == evseSupplyEnabled)
+				}
+			case "maximumChargeCurrent":
+				if mA, ok := toFloat(value); ok {
+					s.setF("max_current_a", math.Max(0, math.Min(mA/1000, evseHardwareMaxA)))
+				}
+			case "chargingEnabledUntil":
+				until, ok := toFloat(value) // null = no deadline
+				if !ok {
+					until = 0
+				}
+				s.setF("enabled_until", until)
+			}
 		},
 	},
 
@@ -399,6 +455,18 @@ func luxToMeasured(lux float64) int {
 }
 
 func round1(v float64) float64 { return math.Round(v*10) / 10 }
+
+// evseSetSupply enables or disables charging. A plugged-in car starts when the
+// supply is enabled and pauses when it is disabled.
+func evseSetSupply(s *Server, enabled bool) {
+	s.setBool("supply_enabled", enabled)
+	switch session := s.getF("session", 0); {
+	case enabled && session == 2:
+		s.setF("session", 3)
+	case !enabled && session == 3:
+		s.setF("session", 2)
+	}
+}
 
 func toFloat(v interface{}) (float64, bool) {
 	switch x := v.(type) {

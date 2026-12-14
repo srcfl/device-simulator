@@ -232,9 +232,9 @@ func (a *App) CheckForUpdate() (*UpdateInfo, error)
 ## Matter support (matter.js)
 
 Matter devices are emulated via [matter.js](https://github.com/matter-js/matter.js)
-(`@matter/main` v0.16, Matter 1.4.2). Because matter.js is Node.js, the app spawns and
+(`@matter/main` v0.18.2, Matter 1.6.1). Because matter.js is Node.js, the app spawns and
 supervises a Node bridge (`internal/matter/bridge`, vendored as `node_modules.tgz` and
-embedded). **Node.js (v18+, v20+ recommended) must be installed on the host**; if absent,
+embedded). **Node.js v20.19+ or v22.13+ must be installed on the host**; if absent,
 Matter is disabled gracefully — see `GET /api/matter/status`. Device types:
 `matter_tempsensor`, `matter_lightsensor`, `matter_smartplug`, `matter_evse`,
 `matter_thermostat`, `matter_heatpump`, `matter_dishwasher`, `matter_laundrywasher`.

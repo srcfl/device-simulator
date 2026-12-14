@@ -9,9 +9,21 @@ import (
 	"sync"
 )
 
-// minNodeMajor is the minimum Node.js major version matter.js 0.16 supports.
-// 18 is the floor; 20+ LTS is recommended.
-const minNodeMajor = 18
+// nodeRequirement is the Node.js range matter.js 0.18 declares in its engines
+// field (>=20.19.0 <21 || >=22.13.0). Keep it in step with bridge/package.json.
+const nodeRequirement = "v20.19+ or v22.13+"
+
+// nodeSupported reports whether a Node.js version is inside nodeRequirement.
+func nodeSupported(major, minor int) bool {
+	switch {
+	case major == 20:
+		return minor >= 19
+	case major == 22:
+		return minor >= 13
+	default:
+		return major > 22
+	}
+}
 
 // NodeInfo describes the detected Node.js runtime.
 type NodeInfo struct {
@@ -52,7 +64,7 @@ func detectNode() NodeInfo {
 		if err != nil {
 			return NodeInfo{
 				Available: false,
-				Reason:    "Node.js not found on PATH — install Node.js v20+ to use Matter",
+				Reason:    "Node.js not found on PATH — install Node.js " + nodeRequirement + " to use Matter",
 			}
 		}
 	}
@@ -67,31 +79,27 @@ func detectNode() NodeInfo {
 	}
 
 	ver := strings.TrimSpace(verStr)
-	major := parseNodeMajor(ver)
-	if major < minNodeMajor {
+	major, minor := parseNodeVersion(ver)
+	if !nodeSupported(major, minor) {
 		return NodeInfo{
 			Path:      path,
 			Version:   ver,
 			Major:     major,
 			Available: false,
-			Reason:    fmt.Sprintf("Node.js %s is too old — install v20+ to use Matter", ver),
+			Reason:    fmt.Sprintf("Node.js %s is not supported by matter.js — install %s to use Matter", ver, nodeRequirement),
 		}
 	}
 
 	return NodeInfo{Path: path, Version: ver, Major: major, Available: true}
 }
 
-// parseNodeMajor extracts the major version from strings like "v22.23.1" or
-// "22.23.1". Returns 0 when it cannot be parsed.
-func parseNodeMajor(ver string) int {
-	v := strings.TrimSpace(ver)
-	v = strings.TrimPrefix(v, "v")
-	if i := strings.IndexByte(v, '.'); i >= 0 {
-		v = v[:i]
+// parseNodeVersion extracts major and minor from strings like "v22.23.1" or
+// "22.23.1". A part that cannot be parsed is 0.
+func parseNodeVersion(ver string) (major, minor int) {
+	parts := strings.SplitN(strings.TrimPrefix(strings.TrimSpace(ver), "v"), ".", 3)
+	major, _ = strconv.Atoi(parts[0])
+	if len(parts) > 1 {
+		minor, _ = strconv.Atoi(parts[1])
 	}
-	n, err := strconv.Atoi(strings.TrimSpace(v))
-	if err != nil {
-		return 0
-	}
-	return n
+	return major, minor
 }

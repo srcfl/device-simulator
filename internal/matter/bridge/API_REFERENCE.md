@@ -1,6 +1,6 @@
-# matter.js v0.16.11 Bridge API Reference
+# matter.js v0.18.2 Bridge API Reference
 
-> Live-verified against `@matter/main@0.16.11` (Node v22). Every snippet below
+> Live-verified against `@matter/main@0.18.2` (Node v26). Every snippet below
 > was confirmed by booting a real `ServerNode`. Keep this in sync when bumping
 > matter.js.
 
@@ -48,7 +48,8 @@ node.events.commissioning.fabricsChanged.on((fabricIndex, action /* added|delete
 
 ## Composition / mandatory initial state
 - Thermostat cluster is NOT auto-configured: `ThermostatDevice.with(ThermostatRequirements.ThermostatServer.with(Thermostat.Feature.Heating, .Cooling, .AutoMode))`.
-- Electrical metering (plug/evse/heatpump): `.with(ElectricalPowerMeasurementServer.with(ElectricalPowerMeasurement.Feature.AlternatingCurrent), ElectricalEnergyMeasurementServer, PowerTopologyServer.with(PowerTopology.Feature.NodeTopology))`.
+- Electrical metering (plug/evse/heatpump): `.with(ElectricalPowerMeasurementServer.with(ElectricalPowerMeasurement.Feature.AlternatingCurrent), ElectricalEnergyMeasurementServer.with(ElectricalEnergyMeasurement.Feature.ImportedEnergy, ElectricalEnergyMeasurement.Feature.CumulativeEnergy), PowerTopologyServer.with(PowerTopology.Feature.NodeTopology))`. Since 0.18 the default `*Server` exports select **no** features; without them the node fails with "select at least one of ImportedEnergy or ExportedEnergy".
+- `EnergyEvseServer` is a stub with no command handlers in 0.18. Subclass it and implement `enableCharging({ chargingEnabledUntil, minimumChargeCurrent, maximumChargeCurrent })` and `disable()`; currents may arrive as `bigint`.
   - EPM initial state (mandatory): `{ powerMode: PowerMode.Ac, numberOfMeasurementTypes: 1, accuracy: [accuracyStruct(ActivePower)], activePower: 0 }`. `accuracy` is an ARRAY (len == numberOfMeasurementTypes).
   - EEM initial state: `{ accuracy: accuracyStruct(ElectricalEnergy) }`. `accuracy` is a SINGLE struct (not array). Cumulative energy is set as `{ energy: <mWh> }`.
   - accuracyStruct = `{ measurementType, measured: true, minMeasuredValue: 0, maxMeasuredValue: <max>, accuracyRanges: [{ rangeMin: 0, rangeMax: <max>, fixedMax: 1 }] }`.
@@ -63,6 +64,14 @@ endpoint.events.onOff.onOff$Changed.on((value, oldValue, context) => {
   const external = context?.fabric !== undefined;        // true => controller-driven
 });
 ```
+In 0.18 the `<attribute>$Changed` observables sit on the events object's
+**prototype**: enumerate them with `Object.getOwnPropertyNames` up the prototype
+chain, not `Object.keys`. State changes made inside a command handler carry the
+invoking controller's fabric in `context`.
+
+Epoch-seconds fields (`chargingEnabledUntil`, …) are **Unix** seconds in the JS
+API; matter.js converts to the Matter 2000 epoch itself and throws if handed
+pre-converted values. The spec's "0" is Unix `946684800`.
 
 ## Encodings (matter.js does NOT auto-scale — write the scaled integer)
 - Temperature / thermostat setpoints: °C × 100 (Int16).

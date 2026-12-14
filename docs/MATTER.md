@@ -3,12 +3,13 @@
 The simulator can emulate **commissionable Matter devices** — real Matter nodes you can
 pair into Home Assistant, Apple Home, or Google Home and control like physical hardware.
 Under the hood it uses [matter.js](https://github.com/matter-js/matter.js)
-(`@matter/main` v0.16, Matter 1.4.2), the reference JavaScript implementation of the
+(`@matter/main` v0.18.2, Matter 1.6.1), the reference JavaScript implementation of the
 Matter standard.
 
 ## Requirements
 
-Matter support needs **Node.js v18+ (v20+ recommended) installed on the host**. Nothing
+Matter support needs **Node.js v20.19+ or v22.13+ installed on the host** (the range matter.js 0.18 supports;
+Node 21 is excluded). Nothing
 else — the matter.js code and all its dependencies ship inside the simulator binary and
 are extracted automatically. If Node is not found, Matter is disabled gracefully: the
 rest of the simulator works normally, `GET /api/matter/status` reports why Matter is
@@ -90,7 +91,8 @@ started, the device updates its Matter attributes once per second:
   with a small ripple and integrates the energy counter.
 - **EVSE** — idle until an EV is `plugged` in and `charging` starts; then it charges at
   `max_current_a` × 230 V (default ≈ 7.4 kW), reporting session energy
-  (`sessionEnergyCharged`) and lifetime energy.
+  (`sessionEnergyCharged`) and lifetime energy. A controller can drive it too; see
+  [EVSE commands from a controller](#evse-commands-from-a-controller).
 - **Thermostat** — a first-order thermal model: the room drifts toward ambient and is
   heated/cooled toward the setpoints; `thermostatRunningState` reflects activity.
 - **Heat pump** — the same thermal model against a cold (5 °C) ambient; while running
@@ -114,6 +116,19 @@ from Apple Home and the simulator's `on` state (and therefore power draw and ene
 accrual) follows; change a thermostat setpoint from Home Assistant and the thermal
 model heats toward the new target. The Go simulation is the source of truth, so the
 UI/API and the Matter fabric always agree.
+
+### EVSE commands from a controller
+
+The EVSE accepts the Matter `EnergyEvse` commands an energy manager sends:
+
+| Command | Effect in the simulation |
+|---|---|
+| `EnableCharging(chargingEnabledUntil, minimumChargeCurrent, maximumChargeCurrent)` | Supply enabled; a plugged-in EV starts charging at `maximumChargeCurrent`, capped at the charger's 32 A. Below 6 A (IEC 61851) the EV pauses. `minimumChargeCurrent` above `maximumChargeCurrent` is rejected with `CONSTRAINT_ERROR`. |
+| `Disable()` | Supply disabled; a charging EV pauses and the UI's `charging` toggle is refused until a controller enables it again. |
+
+`chargingEnabledUntil` is a deadline on the real clock, even when the site runs
+simulated time: when it passes, the charger disables itself and reports
+`supplyState` = Disabled. `null` means no deadline.
 
 ## Pairing into real ecosystems
 

@@ -3,7 +3,7 @@
 // drives. The Go side owns all physics; here we only expose the right Matter
 // clusters and translate attribute writes/reads.
 //
-// Verified against @matter/main@0.16.11 — see ../../API_REFERENCE.md.
+// Verified against @matter/main@0.18.2 — see ../../API_REFERENCE.md.
 
 import '../log.mjs'; // pins matter.js logging to stderr (keeps stdout NDJSON-clean)
 import { ServerNode, Endpoint, Environment, VendorId } from '@matter/main';
@@ -17,6 +17,7 @@ import { HeatPumpDevice } from '@matter/main/devices/heat-pump';
 import { DishwasherDevice } from '@matter/main/devices/dishwasher';
 import { LaundryWasherDevice } from '@matter/main/devices/laundry-washer';
 
+import { EnergyEvseServer } from '@matter/main/behaviors/energy-evse';
 import { ElectricalPowerMeasurementServer } from '@matter/main/behaviors/electrical-power-measurement';
 import { ElectricalEnergyMeasurementServer } from '@matter/main/behaviors/electrical-energy-measurement';
 import { PowerTopologyServer } from '@matter/main/behaviors/power-topology';
@@ -25,6 +26,8 @@ import { ElectricalPowerMeasurement } from '@matter/main/clusters/electrical-pow
 import { ElectricalEnergyMeasurement } from '@matter/main/clusters/electrical-energy-measurement';
 import { PowerTopology } from '@matter/main/clusters/power-topology';
 import { Thermostat } from '@matter/main/clusters/thermostat';
+import { EnergyEvse } from '@matter/main/clusters/energy-evse';
+import { Status, StatusResponseError } from '@matter/main/types';
 
 const VENDOR_ID = 0xfff1;
 const PRODUCT_ID = 0x8000;
@@ -45,9 +48,14 @@ function accuracyStruct(type, max = 1_000_000_000) {
 
 // Behaviors + initial state that turn a device into one that reports AC power
 // and cumulative imported energy. Shared by smart plug, EVSE and heat pump.
+// Since matter.js 0.18 the default *Server exports select no features, so each
+// one names the features it implements.
 const meteringServers = [
   ElectricalPowerMeasurementServer.with(ElectricalPowerMeasurement.Feature.AlternatingCurrent),
-  ElectricalEnergyMeasurementServer,
+  ElectricalEnergyMeasurementServer.with(
+    ElectricalEnergyMeasurement.Feature.ImportedEnergy,
+    ElectricalEnergyMeasurement.Feature.CumulativeEnergy,
+  ),
   PowerTopologyServer.with(PowerTopology.Feature.NodeTopology),
 ];
 
@@ -67,6 +75,34 @@ function meteringInitialState() {
       accuracy: accuracyStruct(MeasurementType.ElectricalEnergy),
     },
   };
+}
+
+const MATTER_EPOCH_UNIX_S = 946_684_800;
+
+// matter.js ships EnergyEvseServer without command handlers (the device decides
+// what a command means). This one records the controller's request in the
+// cluster state; Go sees those writes as fabric-originated attribute changes
+// and lets the simulated charger follow them, like a real EVSE that accepts an
+// EMS command and then acts on it.
+class SimEnergyEvseServer extends EnergyEvseServer {
+  enableCharging({ chargingEnabledUntil, minimumChargeCurrent, maximumChargeCurrent }) {
+    const min = Number(minimumChargeCurrent);
+    const max = Number(maximumChargeCurrent);
+    if (min > max) {
+      throw new StatusResponseError('minimumChargeCurrent exceeds maximumChargeCurrent', Status.ConstraintError);
+    }
+    this.state.minimumChargeCurrent = min;
+    this.state.maximumChargeCurrent = max;
+    this.state.chargingEnabledUntil = chargingEnabledUntil;
+    this.state.supplyState = EnergyEvse.SupplyState.ChargingEnabled;
+  }
+
+  disable() {
+    // The spec sets ChargingEnabledUntil to 0, the Matter epoch (2000-01-01). The
+    // matter.js API speaks Unix seconds and converts, so 0 there is out of range.
+    this.state.chargingEnabledUntil = MATTER_EPOCH_UNIX_S;
+    this.state.supplyState = EnergyEvse.SupplyState.Disabled;
+  }
 }
 
 function modeOption(label, mode, tag) {
@@ -115,11 +151,12 @@ const builders = {
 
   evse(defaults) {
     return {
-      type: EnergyEvseDevice.with(...meteringServers),
+      type: EnergyEvseDevice.with(SimEnergyEvseServer, ...meteringServers),
       state: {
         energyEvse: {
           state: 0, // NotPluggedIn
-          supplyState: 1, // ChargingEnabled
+          supplyState: EnergyEvse.SupplyState.ChargingEnabled,
+          chargingEnabledUntil: null, // no expiry until a controller sets one
           faultState: 0, // NoError
           minimumChargeCurrent: num(defaults.minimumChargeCurrent, 6000),
           maximumChargeCurrent: num(defaults.maximumChargeCurrent, 32000),
@@ -345,9 +382,22 @@ function shallowPlain(obj) {
     const t = typeof v;
     if (v === null || t === 'number' || t === 'string' || t === 'boolean') {
       out[k] = v;
+    } else if (t === 'bigint') {
+      out[k] = Number(v);
     }
   }
   return out;
+}
+
+// Property names of obj including inherited ones. matter.js 0.18 defines the
+// "<attribute>$Changed" observables on the events object's prototype, so
+// Object.keys() alone finds none of them.
+function allKeys(obj) {
+  const keys = new Set();
+  for (let o = obj; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
+    for (const k of Object.getOwnPropertyNames(o)) keys.add(k);
+  }
+  return keys;
 }
 
 function wireExternalChanges(endpoint, nodeId, emit) {
@@ -356,7 +406,7 @@ function wireExternalChanges(endpoint, nodeId, emit) {
   for (const clusterId of Object.keys(events)) {
     const cluster = events[clusterId];
     if (!cluster || typeof cluster !== 'object') continue;
-    for (const key of Object.keys(cluster)) {
+    for (const key of allKeys(cluster)) {
       if (!key.endsWith('$Changed')) continue;
       const attr = key.slice(0, -'$Changed'.length);
       const observable = cluster[key];
@@ -364,6 +414,7 @@ function wireExternalChanges(endpoint, nodeId, emit) {
       observable.on((value, oldValue, context) => {
         const external = !!(context && context.fabric !== undefined);
         if (!external) return; // ignore our own writes
+        if (typeof value === 'bigint') value = Number(value); // e.g. currents in mA; JSON has no bigint
         if (value === null || ['number', 'string', 'boolean'].includes(typeof value)) {
           emit({ event: 'attributeChanged', nodeId, cluster: clusterId, attribute: attr, value, source: 'fabric' });
         }
