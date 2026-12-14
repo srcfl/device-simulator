@@ -28,6 +28,7 @@ func TestAllDeviceTypesResolve(t *testing.T) {
 	want := []string{
 		"matter_tempsensor", "matter_lightsensor", "matter_smartplug", "matter_evse",
 		"matter_thermostat", "matter_heatpump", "matter_dishwasher", "matter_laundrywasher",
+		"matter_sitemeter", "matter_pricefeed",
 	}
 	for _, st := range want {
 		if !IsMatterType(st) {
@@ -247,5 +248,121 @@ func TestEvseEnableExpiresOnWallClock(t *testing.T) {
 	s.dt.Generate(s, real)
 	if got := s.getF("session", 0); got != 3 {
 		t.Errorf("session with no deadline = %v, want 3", got)
+	}
+}
+
+func TestSiteMeterIntegratesImportAndExport(t *testing.T) {
+	s := newPhysServer(t, "sitemeter")
+	start := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+
+	s.SetSitePower(2000) // importing 2 kW
+	s.dt.Generate(s, start)
+	changes := s.dt.Generate(s, start.Add(30*time.Minute))
+	if got := s.getF("import_wh", 0); got != 1000 {
+		t.Errorf("import after 30 min at 2 kW = %v Wh, want 1000", got)
+	}
+	if c, ok := findChange(changes, "electricalPowerMeasurement", "activePower"); !ok || c.Value.(int64) != 2_000_000 {
+		t.Errorf("activePower = %v, want 2000000 mW", c.Value)
+	}
+
+	s.SetSitePower(-3000) // exporting 3 kW
+	changes = s.dt.Generate(s, start.Add(90*time.Minute))
+	if got := s.getF("export_wh", 0); got != 3000 {
+		t.Errorf("export after 1 h at -3 kW = %v Wh, want 3000", got)
+	}
+	if c, ok := findChange(changes, "electricalEnergyMeasurement", "cumulativeEnergyExported"); !ok || c.Value.(int64) != 3_000_000 {
+		t.Errorf("cumulativeEnergyExported = %v, want 3000000 mWh", c.Value)
+	}
+	if got := s.getF("import_wh", 0); got != 1000 {
+		t.Errorf("import moved while exporting: %v Wh", got)
+	}
+
+	// The meter measures the site; it must not load it.
+	if got := s.PowerW(); got != 0 {
+		t.Errorf("site meter PowerW = %v, want 0", got)
+	}
+	if !s.IsSiteMeter() {
+		t.Error("sitemeter is not a site meter")
+	}
+	if plug := newPhysServer(t, "smartplug"); plug.IsSiteMeter() {
+		t.Error("smartplug claims to be a site meter")
+	}
+}
+
+func TestPriceFeedPublishesCurrentPriceAndForecast(t *testing.T) {
+	s := newPhysServer(t, "pricefeed")
+	now := time.Date(2026, 12, 14, 12, 34, 0, 0, time.UTC)
+	wallNow = func() time.Time { return now }
+	t.Cleanup(func() { wallNow = time.Now })
+
+	changes := s.dt.Generate(s, now)
+	cur, ok := findChange(changes, "commodityPrice", "currentPrice")
+	if !ok {
+		t.Fatal("no currentPrice published")
+	}
+	hour := now.Truncate(time.Hour)
+	p := cur.Value.(map[string]interface{})
+	if p["periodStart"] != hour.Unix() || p["periodEnd"] != hour.Add(time.Hour).Unix()-1 {
+		t.Errorf("current period = %v..%v, want the hour from %v", p["periodStart"], p["periodEnd"], hour)
+	}
+
+	fc, ok := findChange(changes, "commodityPrice", "priceForecast")
+	if !ok {
+		t.Fatal("no priceForecast published")
+	}
+	list := fc.Value.([]map[string]interface{})
+	if len(list) != pricefeedForecastHours || len(list) > 56 {
+		t.Fatalf("forecast has %d entries, want %d (spec max 56)", len(list), pricefeedForecastHours)
+	}
+	// The spec: each entry starts after the previous one ends.
+	prevEnd := p["periodEnd"].(int64)
+	for i, e := range list {
+		if e["periodStart"].(int64) <= prevEnd {
+			t.Fatalf("forecast[%d] starts at %v, not after %v", i, e["periodStart"], prevEnd)
+		}
+		if e["price"].(int64) < 0 {
+			t.Errorf("forecast[%d] price %v is negative", i, e["price"])
+		}
+		prevEnd = e["periodEnd"].(int64)
+	}
+
+	// The same hour is published once.
+	if again := s.dt.Generate(s, now.Add(10*time.Minute)); again != nil {
+		t.Errorf("republished within the hour: %v", again)
+	}
+
+	// A fixed price applies to every period at once, in öre.
+	changes, ok = s.dt.SetValue(s, "price_sek", 1.5)
+	if !ok {
+		t.Fatal("price_sek rejected")
+	}
+	cur, _ = findChange(changes, "commodityPrice", "currentPrice")
+	if got := cur.Value.(map[string]interface{})["price"]; got != int64(150) {
+		t.Errorf("fixed price = %v öre, want 150", got)
+	}
+	fc, _ = findChange(changes, "commodityPrice", "priceForecast")
+	for _, e := range fc.Value.([]map[string]interface{}) {
+		if e["price"] != int64(150) {
+			t.Fatalf("forecast price %v under a fixed price, want 150", e["price"])
+		}
+	}
+
+	// null returns to the curve: the evening peak costs more than the night.
+	s.dt.SetValue(s, "price_sek", nil)
+	day := time.Date(2026, 12, 14, 0, 0, 0, 0, time.Local)
+	if night, evening := pricefeedPriceSEK(s, day.Add(3*time.Hour)), pricefeedPriceSEK(s, day.Add(18*time.Hour)); evening <= night {
+		t.Errorf("evening %v SEK/kWh not above night %v", evening, night)
+	}
+}
+
+func TestPowerWIsWhatTheDeviceDraws(t *testing.T) {
+	plug := newPhysServer(t, "smartplug")
+	plug.dt.SetValue(plug, "on", true)
+	plug.dt.Generate(plug, time.Now())
+	if got := plug.PowerW(); got < 190 || got > 210 {
+		t.Errorf("plug PowerW = %v, want ~200 W", got)
+	}
+	if got := newPhysServer(t, "pricefeed").PowerW(); got != 0 {
+		t.Errorf("price feed PowerW = %v, want 0", got)
 	}
 }

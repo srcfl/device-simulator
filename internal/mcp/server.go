@@ -360,7 +360,7 @@ func buildToolSpecs() ([]Tool, map[string]ToolSpec) {
 				InputSchema: schemaObject(map[string]interface{}{
 					"type": map[string]interface{}{
 						"type":        "string",
-						"description": "Simulator type: inverter, energy_meter, v2x_charger, ocpp_charger, or a Matter device (matter_tempsensor, matter_lightsensor, matter_smartplug, matter_evse, matter_thermostat, matter_heatpump, matter_dishwasher, matter_laundrywasher). Matter types require Node.js on the host.",
+						"description": "Simulator type: inverter, energy_meter, v2x_charger, ocpp_charger, or a Matter device (matter_tempsensor, matter_lightsensor, matter_smartplug, matter_evse, matter_thermostat, matter_heatpump, matter_dishwasher, matter_laundrywasher, matter_sitemeter, matter_pricefeed). Matter types require Node.js on the host.",
 					},
 				}, []string{"type"}),
 			},

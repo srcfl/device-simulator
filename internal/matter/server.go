@@ -243,6 +243,27 @@ func (s *Server) handleEvent(ev event) {
 	}
 }
 
+// IsSiteMeter reports whether this device measures its site's grid connection.
+func (s *Server) IsSiteMeter() bool { return s.dt.SiteMeter }
+
+// SetSitePower feeds a site meter the site's net power at the grid connection
+// (positive import). The next tick integrates it and publishes it.
+func (s *Server) SetSitePower(watts float64) {
+	if s.dt.SiteMeter {
+		s.setF("power_w", watts)
+	}
+}
+
+// PowerW is the power this device draws from its site: positive consumption.
+// Sensors, the price feed and a site meter (which measures the site rather
+// than loading it) draw nothing.
+func (s *Server) PowerW() float64 {
+	if s.dt.SiteMeter {
+		return 0
+	}
+	return s.getF("power_w", 0)
+}
+
 func (s *Server) setBridgeUp(up bool) {
 	s.mu.Lock()
 	s.bridgeUp = up

@@ -872,7 +872,9 @@ const matterDeviceTypes = [
     { type: 'matter_thermostat', name: 'Thermostat', icon: '🎛️', desc: 'Heating/cooling with setpoints' },
     { type: 'matter_heatpump', name: 'Heat Pump', icon: '♨️', desc: 'Thermostat with electrical power & energy' },
     { type: 'matter_dishwasher', name: 'Dishwasher', icon: '🍽️', desc: 'Timed wash cycle with operational state' },
-    { type: 'matter_laundrywasher', name: 'Washing Machine', icon: '🧺', desc: 'Timed wash cycle with operational state' }
+    { type: 'matter_laundrywasher', name: 'Washing Machine', icon: '🧺', desc: 'Timed wash cycle with operational state' },
+    { type: 'matter_sitemeter', name: 'Electricity Meter (site)', icon: '📟', desc: "The site's grid power and imported/exported energy" },
+    { type: 'matter_pricefeed', name: 'Electricity Price Feed', icon: '💱', desc: 'Publishes the price and a 24 h forecast to the fabric' }
 ];
 
 // Register Alpine stores on alpine:init

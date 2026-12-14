@@ -45,6 +45,8 @@ node.events.commissioning.fabricsChanged.on((fabricIndex, action /* added|delete
 | heatpump | `HeatPumpDevice` | devices/heat-pump | 777 |
 | dishwasher | `DishwasherDevice` | devices/dishwasher | 117 |
 | laundrywasher | `LaundryWasherDevice` | devices/laundry-washer | 115 |
+| sitemeter | `ElectricalMeterDevice` | devices/electrical-meter | 1300 (0x0514) |
+| pricefeed | `ElectricalEnergyTariffDevice` | devices/electrical-energy-tariff | 1299 (0x0513) |
 
 ## Composition / mandatory initial state
 - Thermostat cluster is NOT auto-configured: `ThermostatDevice.with(ThermostatRequirements.ThermostatServer.with(Thermostat.Feature.Heating, .Cooling, .AutoMode))`.
@@ -80,6 +82,9 @@ pre-converted values. The spec's "0" is Unix `946684800`.
 - Power cluster: mV / mA / mW / mHz (SI × 1000).
 - Energy: mWh (Wh × 1000) inside `EnergyMeasurementStruct.energy`.
 - EVSE currents: mA; sessionEnergyCharged: mWh.
+- Site meter: `ElectricalMeterDevice` requires EPM + EEM but adds neither; `.with()` them, EEM with `ImportedEnergy`, `ExportedEnergy`, `CumulativeEnergy`. activePower is signed (negative = export).
+- Price feed: `ElectricalEnergyTariffDevice.with(CommodityPriceServer.with(CommodityPrice.Feature.Forecasting))`. The Descriptor's `tagList` is mandatory (1–6 tags); Device Library 14.7.6 requires `CommodityTariffCommodityTag.ElectricalEnergy`, plus `CommodityTariffChronologyTag.Current` for the active tariff. `currency` is `{ currency: <ISO 4217 numeric>, decimalPoints }`, `price` is in the currency's minor unit per `tariffUnit` (`TariffUnit.KWh` from `@matter/main/types`). `periodStart`/`periodEnd` are Unix seconds in the JS API; each forecast entry must start after the previous one ends; `priceForecast` holds at most 56 entries.
+- `CommodityPriceServer` is a stub: `getDetailedPriceRequest` is implemented here. `GetDetailedForecastRequest` is a large-message command (quality L) that needs TCP; over UDP the client aborts, so it is not implemented and consumers read the `priceForecast` attribute.
 
 ## Test vendor ID / DCL test-net (commissioning into real ecosystems)
 

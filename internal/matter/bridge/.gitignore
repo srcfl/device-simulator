@@ -5,4 +5,5 @@ node_modules/
 node_modules.tgz
 .selftest-storage/
 .e2e-storage/
+.e2e-energy-storage/
 .memprobe-storage/

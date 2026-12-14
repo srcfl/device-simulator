@@ -4257,9 +4257,34 @@ func getPowerContribution(sim *Simulator) float64 {
 			return totalPower
 		}
 		return 0
+
+	case "matter":
+		// A Matter plug, charger or heat pump loads its site like any other
+		// device; sensors, the price feed and a site meter draw nothing.
+		if sim.MatterServer == nil {
+			return 0
+		}
+		return sim.MatterServer.PowerW()
 	}
 
 	return 0
+}
+
+// feedMatterSiteMeters gives each Matter site meter on the site the net power
+// at its grid connection, as the site's Modbus meters see it.
+func feedMatterSiteMeters(simIDs []int, totalPower float64) {
+	for _, id := range simIDs {
+		sim := getSimulator(id)
+		if sim == nil {
+			continue
+		}
+		sim.mu.RLock()
+		ms := sim.MatterServer
+		sim.mu.RUnlock()
+		if ms != nil && ms.IsSiteMeter() {
+			ms.SetSitePower(totalPower)
+		}
+	}
 }
 
 // isRunning reads Running under the simulator's lock; a stop from the API
@@ -4778,6 +4803,7 @@ func calculateAndUpdateMeter(site *Site, simDelta time.Duration) {
 	site.mu.Lock()
 	site.lastPhaseW = phasePowers
 	site.mu.Unlock()
+	feedMatterSiteMeters(simIDs, totalPower)
 
 	// Update BaseLoadW for backward compatibility (used for display)
 	// This is the sum of SitePhaseLoads
