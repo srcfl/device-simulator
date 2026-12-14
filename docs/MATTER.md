@@ -26,13 +26,52 @@ unavailable, and the UI hides the Matter device buttons.
 | `matter_evse` | EV charger (EVSE) | EnergyEvse (+Mode), ElectricalPowerMeasurement, ElectricalEnergyMeasurement |
 | `matter_thermostat` | Room thermostat | Thermostat (Heating, Cooling, AutoMode) |
 | `matter_heatpump` | Heat pump with energy metering | Thermostat, ElectricalPowerMeasurement, ElectricalEnergyMeasurement |
-| `matter_dishwasher` | Dishwasher | OperationalState, DishwasherMode |
-| `matter_laundrywasher` | Washing machine | OperationalState, LaundryWasherMode |
+| `matter_dishwasher` | Dishwasher | OperationalState |
+| `matter_laundrywasher` | Washing machine | OperationalState |
 | `matter_sitemeter` | The site's electricity meter at the grid connection (Electrical Meter, 0x0514) | ElectricalPowerMeasurement, ElectricalEnergyMeasurement (imported + exported) |
 | `matter_pricefeed` | Electricity price broadcaster (Electrical Energy Tariff, 0x0513) | CommodityPrice (Forecasting) |
 
 Each device is a full Matter node on its own UDP port (5540+ by default) with a unique,
 stable **manual pairing code** and **`MT:` QR payload**.
+
+## Matter versions and what the spec requires
+
+Every device runs on matter.js 0.18.2 and speaks the **Matter 1.6.1** data model. A
+device type is older than that: "Since" is the Matter release that introduced it, so a
+controller must support at least that release to recognise it. *Required* is what the
+spec makes mandatory for the device type; *optional, not simulated* is what the spec
+allows but the simulator leaves out, so a controller must not count on it. Cluster
+features are in brackets.
+
+| Type | Device type (ID, revision) | Since | Required by the spec, as simulated | Optional, not simulated |
+|---|---|---|---|---|
+| `matter_tempsensor` | Temperature Sensor (0x0302, rev 3) | 1.0 | Identify, TemperatureMeasurement | ThermostatUserInterfaceConfiguration |
+| `matter_lightsensor` | Light Sensor (0x0106, rev 4) | 1.0 | Identify, IlluminanceMeasurement | — |
+| `matter_smartplug` | On/Off Plug-in Unit (0x010A, rev 5) + Electrical Sensor (0x0510) | 1.0; Electrical Sensor 1.3 | Identify, Groups, ScenesManagement, OnOff [Lighting: `OnWithTimedOff`, `StartUpOnOff`]; PowerTopology [Node], ElectricalPowerMeasurement [AC], ElectricalEnergyMeasurement [Imported, Cumulative] | LevelControl |
+| `matter_evse` | EVSE (0x050C, rev 2) + Electrical Sensor | 1.3 | EnergyEvse [ChargingPreferences], EnergyEvseMode; PowerTopology, ElectricalPowerMeasurement, ElectricalEnergyMeasurement | Identify, TemperatureMeasurement; EnergyEvse [SoCReporting, PlugAndCharge, RFID, V2X] |
+| `matter_thermostat` | Thermostat (0x0301, rev 7) | 1.0 | Identify, Thermostat [Heating, Cooling, AutoMode] | Groups, EnergyPreference, ThermostatUserInterfaceConfiguration; Thermostat [Occupancy, Setback, Presets, Schedules, Events, ThermostatSuggestions] |
+| `matter_heatpump` | Heat Pump (0x0309, rev 1) + Electrical Sensor | 1.4 | PowerTopology, ElectricalPowerMeasurement, ElectricalEnergyMeasurement; a Thermostat cluster [Heating, Cooling, AutoMode] (see gaps) | Identify; Thermostat, Temperature Sensor and Water Heater as composed device types |
+| `matter_dishwasher` | Dishwasher (0x0075, rev 2) | 1.2 | OperationalState | Identify, OnOff, TemperatureControl, DishwasherMode, DishwasherAlarm |
+| `matter_laundrywasher` | Laundry Washer (0x0073, rev 2) | 1.2 | OperationalState | Identify, OnOff, TemperatureControl, LaundryWasherMode, LaundryWasherControls |
+| `matter_sitemeter` | Electrical Meter (0x0514, rev 1) | 1.5 | ElectricalPowerMeasurement [AC], ElectricalEnergyMeasurement [Imported, Exported, Cumulative] | CommodityMetering (provisional in 1.6.1) |
+| `matter_pricefeed` | Electrical Energy Tariff (0x0513, rev 1) | 1.5 | Descriptor [TagList], CommodityPrice [Forecasting] | CommodityTariff, ElectricalGridConditions |
+
+**Gaps: where a device does not yet meet its device type.** Home Assistant and matter.js
+controllers accept these devices as they are; a certification test would not.
+
+- **EVSE:** the spec also requires the Power Source and Device Energy Management device
+  types on the endpoint; neither is there. ChargingPreferences is on, but only
+  `EnableCharging` and `Disable` are handled: `SetTargets`, `GetTargets` and
+  `ClearTargets` are not.
+- **Heat pump:** the spec also requires Power Source and Device Energy Management. It
+  expects the thermostat as a composed Thermostat device type, while the simulator puts the
+  Thermostat cluster on the heat pump's own endpoint.
+- **Site meter:** the Electrical Meter must also declare the Electrical Sensor device type
+  (with its PowerTopology cluster); the simulator declares only 0x0514.
+
+`node _clusterdoc.mjs` in `internal/matter/bridge` prints the data behind this table, from
+the running devices and matter.js's model of the spec, so the table can be checked after a
+change. "Since" comes from the Matter release notes and is not in the model.
 
 ## Quick start
 
