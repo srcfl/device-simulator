@@ -15,8 +15,6 @@ downloads/
 eggs/
 .eggs/
 lib/
-# Python-template rule above; the matter.js bridge's own sources live in a lib/.
-!internal/matter/bridge/lib/
 lib64/
 parts/
 sdist/
@@ -179,7 +177,3 @@ data/state.json
 
 # Go binaries
 /simulator
-
-# Windows bash crash dumps
-bash.exe.stackdump
-*.stackdump

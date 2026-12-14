@@ -1,6 +1,6 @@
 .PHONY: up down restart build logs clean test env \
 	build-macos build-linux build-linux-server build-windows \
-	run-macos package help vendor-matter test-matter
+	run-macos package help
 
 # Auto-detect host IP for Mac (en0 = WiFi, en1 = Ethernet)
 HOST_IP ?= $(shell ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || echo "")
@@ -31,21 +31,6 @@ clean:
 
 test:
 	go test ./...
-
-# Build the matter.js bridge dependencies from package-lock.json into
-# internal/matter/bridge/node_modules.tgz, for a build with -tags matter_bundle
-# (what CI releases). Neither the archive nor node_modules/ is committed. After
-# changing bridge/package.json, run `npm install` there and commit the lockfile.
-vendor-matter:
-	cd internal/matter/bridge && npm ci --omit=dev --no-audit --no-fund && tar czf node_modules.tgz node_modules
-	@echo "Built internal/matter/bridge/node_modules.tgz; embed it with: go build -tags matter_bundle"
-
-# Run the real-Node Matter tests (skipped without Node installed): the Go
-# integration suite, every device type booting, and a matter.js controller
-# commissioning the EVSE and sending EnableCharging/Disable.
-test-matter:
-	cd internal/matter/bridge && npm ci --no-audit --no-fund && node _selftest.mjs && node _e2e_evse.mjs
-	go test -tags matter_integration ./internal/matter/...
 
 # Build macOS desktop app (native, requires macOS)
 build-macos:

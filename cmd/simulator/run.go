@@ -241,8 +241,8 @@ func startRun(spec runSpec, base int, out string) (*headlessRun, error) {
 	// A run is self-contained: its own ports and state file, none of the
 	// user's settings or saved simulators.
 	os.Setenv("DEVICE_SIMULATOR_STATE_PATH", filepath.Join(out, "state.json"))
-	runtimeSettings = &settings.AppSettings{ModbusBasePort: base + 10, MQTTBasePort: base + 50, OCPPBasePort: base + 30, MatterBasePort: base + 70, SiteTickMs: 500}
-	portAllocator = ports.NewAllocator(base+10, base+50, base+30, base+70)
+	runtimeSettings = &settings.AppSettings{ModbusBasePort: base + 10, MQTTBasePort: base + 50, OCPPBasePort: base + 30, SiteTickMs: 500}
+	portAllocator = ports.NewAllocator(base+10, base+50, base+30)
 	if mdnsAdvertiser == nil {
 		mdnsAdvertiser = simmdns.New()
 	}

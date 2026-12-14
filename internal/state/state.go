@@ -31,7 +31,6 @@ type SimulatorState struct {
 	OCPPURL            string          `json:"ocpp_url"`
 	EMSControl         bool            `json:"ems_control,omitempty"`
 	CommandResponseS   *float64        `json:"command_response_s,omitempty"`
-	MatterType         string          `json:"matter_type,omitempty"`
 	Automation         AutomationState `json:"automation"`
 }
 
