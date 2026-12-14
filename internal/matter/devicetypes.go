@@ -297,16 +297,16 @@ var deviceTypes = map[string]*deviceType{
 	"pricefeed": {
 		Key: "pricefeed", SimType: "matter_pricefeed", Label: "Electricity Price Feed", Icon: "💱", SerialTag: "PF",
 		// base_sek and spread_sek shape the day's spot curve in SEK/kWh;
-		// fixed_sek >= 0 replaces the curve with one price for every hour.
-		InitPhys: map[string]float64{"base_sek": 1.0, "spread_sek": 0.8, "fixed_sek": -1, "published_hour_unix": 0},
+		// fixed_sek >= 0 replaces the curve with one price for every period.
+		InitPhys: map[string]float64{"base_sek": 1.0, "spread_sek": 0.8, "fixed_sek": -1, "published_period_unix": 0},
 		Generate: func(s *Server, t time.Time) []AttrChange {
 			// Wall clock, not site time: the devices that read the price
 			// compare its periods with their own clocks.
-			hour := wallNow().Truncate(time.Hour)
-			if float64(hour.Unix()) == s.getF("published_hour_unix", 0) {
-				return nil // this hour is already published
+			start := wallNow().Truncate(pricefeedPeriodLen)
+			if float64(start.Unix()) == s.getF("published_period_unix", 0) {
+				return nil // this quarter-hour is already published
 			}
-			return pricefeedChanges(s, hour)
+			return pricefeedChanges(s, start)
 		},
 		SetValue: func(s *Server, key string, value interface{}) ([]AttrChange, bool) {
 			switch key {
@@ -326,7 +326,7 @@ var deviceTypes = map[string]*deviceType{
 			default:
 				return nil, false
 			}
-			return pricefeedChanges(s, wallNow().Truncate(time.Hour)), true
+			return pricefeedChanges(s, wallNow().Truncate(pricefeedPeriodLen)), true
 		},
 	},
 
@@ -534,50 +534,55 @@ func luxToMeasured(lux float64) int {
 
 func round1(v float64) float64 { return math.Round(v*10) / 10 }
 
-// pricefeedForecastHours is how far ahead the feed publishes: a day-ahead
-// market's horizon, within CommodityPrice's limit of 56 forecast entries.
-const pricefeedForecastHours = 24
+// pricefeedPeriodLen is the price resolution: the Nordic day-ahead market's
+// 15-minute market time unit.
+const pricefeedPeriodLen = 15 * time.Minute
 
-// spotShape is a Nordic day-ahead price profile over the hour of day: cheap at
-// night, a morning peak around 08 and a higher evening peak around 18. It
-// stays within roughly [-0.5, 1].
-func spotShape(hour int) float64 {
-	h := float64(hour)
+// pricefeedForecastPeriods is how far ahead the feed publishes: CommodityPrice's
+// limit of 56 forecast entries, 14 hours of quarter-hours.
+const pricefeedForecastPeriods = 56
+
+// spotShape is a Nordic day-ahead price profile over the time of day, in hours
+// since midnight: cheap at night, a morning peak around 08 and a higher evening
+// peak around 18. It stays within roughly [-0.5, 1].
+func spotShape(h float64) float64 {
 	bump := func(center, width float64) float64 { return math.Exp(-math.Pow((h-center)/width, 2)) }
 	return 0.6*bump(8, 1.8) + 1.0*bump(18.5, 2.2) - 0.5*bump(3.5, 2.5)
 }
 
-// pricefeedPriceSEK is the price in SEK/kWh for the hour that starts at hour.
-func pricefeedPriceSEK(s *Server, hour time.Time) float64 {
+// pricefeedPriceSEK is the price in SEK/kWh for the period that starts at start.
+func pricefeedPriceSEK(s *Server, start time.Time) float64 {
 	if fixed := s.getF("fixed_sek", -1); fixed >= 0 {
 		return fixed
 	}
-	return math.Max(0, s.getF("base_sek", 1)+s.getF("spread_sek", 0.8)*spotShape(hour.Local().Hour()))
+	local := start.Local()
+	h := float64(local.Hour()) + float64(local.Minute())/60
+	return math.Max(0, s.getF("base_sek", 1)+s.getF("spread_sek", 0.8)*spotShape(h))
 }
 
-// pricefeedPeriod is one CommodityPriceStruct: an hour from start, with the
-// price in öre (the currency's decimalPoints 2). Periods end one second
+// pricefeedPeriod is one CommodityPriceStruct: a quarter-hour from start, with
+// the price in öre (the currency's decimalPoints 2). Periods end one second
 // before the next starts, because the spec requires each entry's start to be
 // greater than the previous entry's end.
 func pricefeedPeriod(s *Server, start time.Time) map[string]interface{} {
 	return map[string]interface{}{
 		"periodStart": start.Unix(),
-		"periodEnd":   start.Add(time.Hour).Unix() - 1,
+		"periodEnd":   start.Add(pricefeedPeriodLen).Unix() - 1,
 		"price":       int64(math.Round(pricefeedPriceSEK(s, start) * 100)),
 	}
 }
 
-// pricefeedChanges publishes the hour at hour as the current price and the
-// following hours as the forecast.
-func pricefeedChanges(s *Server, hour time.Time) []AttrChange {
-	forecast := make([]map[string]interface{}, 0, pricefeedForecastHours)
-	for i := 1; i <= pricefeedForecastHours; i++ {
-		forecast = append(forecast, pricefeedPeriod(s, hour.Add(time.Duration(i)*time.Hour)))
+// pricefeedChanges publishes the period at start as the current price and the
+// following periods as the forecast.
+func pricefeedChanges(s *Server, start time.Time) []AttrChange {
+	forecast := make([]map[string]interface{}, 0, pricefeedForecastPeriods)
+	for i := 1; i <= pricefeedForecastPeriods; i++ {
+		forecast = append(forecast, pricefeedPeriod(s, start.Add(time.Duration(i)*pricefeedPeriodLen)))
 	}
-	s.setF("published_hour_unix", float64(hour.Unix()))
-	s.setF("price_now_sek", math.Round(pricefeedPriceSEK(s, hour)*100)/100)
+	s.setF("published_period_unix", float64(start.Unix()))
+	s.setF("price_now_sek", math.Round(pricefeedPriceSEK(s, start)*100)/100)
 	return []AttrChange{
-		{Cluster: "commodityPrice", Attribute: "currentPrice", Value: pricefeedPeriod(s, hour)},
+		{Cluster: "commodityPrice", Attribute: "currentPrice", Value: pricefeedPeriod(s, start)},
 		{Cluster: "commodityPrice", Attribute: "priceForecast", Value: forecast},
 	}
 }

@@ -80,7 +80,7 @@ in the *Add Simulator* panel when Node.js is detected.
 | `matter_dishwasher`, `matter_laundrywasher` | `start` | Start a cycle (90 min / 120 min) |
 | | `stop` | Abort the running cycle |
 | `matter_sitemeter` | `power_w` | Net power at the grid connection, positive import (on a site, the site sets it every tick) |
-| `matter_pricefeed` | `price_sek` | Fix the price in SEK/kWh for every hour; `null` returns to the daily curve |
+| `matter_pricefeed` | `price_sek` | Fix the price in SEK/kWh for every quarter-hour; `null` returns to the daily curve |
 | | `base_sek`, `spread_sek` | Shape the daily curve (default 1.00 and 0.80 SEK/kWh) |
 
 ## Built-in behavior (automation)
@@ -111,10 +111,12 @@ started, the device updates its Matter attributes once per second:
   member device, Matter plugs, chargers and heat pumps included. Positive is import,
   negative export. It integrates imported and exported energy on the site's clock. It
   measures the site and adds no load of its own.
-- **Price feed** — publishes the current hour's price and a 24-hour forecast in öre/kWh
-  (SEK, 2 decimals) once per hour on the real clock, so devices can compare the periods
-  with their own clocks. The default curve is a Nordic day-ahead shape: cheap at night,
-  a morning peak around 08 and a higher evening peak around 18.
+- **Price feed** — publishes prices in 15-minute periods, the Nordic day-ahead market's
+  resolution: the current quarter-hour's price and a forecast of 56 quarter-hours (14 hours,
+  CommodityPrice's maximum), in öre/kWh (SEK, 2 decimals). It publishes once per
+  quarter-hour on the real clock, so devices can compare the periods with their own
+  clocks. The default curve is a Nordic day-ahead shape: cheap at night, a morning peak
+  around 08 and a higher evening peak around 18.
 
 ### Energy reporting
 

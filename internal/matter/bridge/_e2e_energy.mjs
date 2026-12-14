@@ -87,12 +87,13 @@ try {
   check('an export reaches the controller as negative power',
     await until(() => Number(m.stateOf('electricalPowerMeasurement').activePower) === -1_800_000));
 
-  // --- price feed: Go's payload for the current hour plus a 24 h forecast, in öre/kWh
+  // --- price feed: Go's payload for the current quarter-hour plus 56 quarter-hours
+  // (14 h, the spec's maximum) of forecast, in öre/kWh
   const feedPeer = await commission(3003);
   check('controller commissioned the price feed', !!feedPeer.lifecycle.isCommissioned);
-  const hour = Math.floor(Date.now() / 3_600_000) * 3600;
-  const period = (i, price) => ({ periodStart: hour + i * 3600, periodEnd: hour + (i + 1) * 3600 - 1, price });
-  const forecast = Array.from({ length: 24 }, (_, i) => period(i + 1, 50 + i * 5));
+  const quarter = Math.floor(Date.now() / 900_000) * 900;
+  const period = (i, price) => ({ periodStart: quarter + i * 900, periodEnd: quarter + (i + 1) * 900 - 1, price });
+  const forecast = Array.from({ length: 56 }, (_, i) => period(i + 1, 50 + i * 2));
   await feed.applyChanges([
     { cluster: 'commodityPrice', attribute: 'currentPrice', value: period(0, 142) },
     { cluster: 'commodityPrice', attribute: 'priceForecast', value: forecast },
@@ -100,10 +101,11 @@ try {
   const p = feedPeer.endpoints.for(1);
   check('controller reads the current price (1.42 SEK/kWh)',
     await until(() => Number(p.stateOf('commodityPrice').currentPrice?.price) === 142));
-  check('the current period is this hour, in Unix seconds',
-    await until(() => p.stateOf('commodityPrice').currentPrice?.periodStart === hour));
-  check('controller reads a 24-hour forecast',
-    await until(() => p.stateOf('commodityPrice').priceForecast?.length === 24));
+  check('the current period is this quarter-hour, in Unix seconds',
+    await until(() => p.stateOf('commodityPrice').currentPrice?.periodStart === quarter
+      && p.stateOf('commodityPrice').currentPrice?.periodEnd === quarter + 899));
+  check('controller reads a 14-hour forecast of 56 quarter-hours',
+    await until(() => p.stateOf('commodityPrice').priceForecast?.length === 56));
   const st = p.stateOf('commodityPrice');
   check('currency is SEK with 2 decimals', st.currency?.currency === 752 && st.currency?.decimalPoints === 2);
 
