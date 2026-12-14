@@ -22,10 +22,11 @@ import (
 
 	"github.com/srcfl/device-simulator/fuse"
 	"github.com/srcfl/device-simulator/internal/device"
+	"github.com/srcfl/device-simulator/internal/matter"
+	"github.com/srcfl/device-simulator/internal/mcp"
 	simmdns "github.com/srcfl/device-simulator/internal/mdns"
 	"github.com/srcfl/device-simulator/internal/modbus"
 	"github.com/srcfl/device-simulator/internal/modbus/devices"
-	"github.com/srcfl/device-simulator/internal/mcp"
 	"github.com/srcfl/device-simulator/internal/mqtt"
 	"github.com/srcfl/device-simulator/internal/ocpp"
 	"github.com/srcfl/device-simulator/internal/ports"
@@ -56,6 +57,8 @@ type Simulator struct {
 	Server             *modbus.Server         `json:"-"`
 	MQTTServer         *mqtt.Server           `json:"-"`
 	OCPPServer         *ocpp.Server           `json:"-"`
+	MatterServer       *matter.Server         `json:"-"`
+	MatterType         string                 `json:"matter_type,omitempty"` // e.g. "matter_thermostat"
 	Device             device.DeviceServer    `json:"-"`
 	ProfilesManager    *profiles.Manager      `json:"-"`
 	RegisterSet        *modbus.RegisterSet    `json:"-"` // Device-specific register definitions
@@ -180,10 +183,10 @@ var (
 	simulatorsMu    sync.RWMutex
 	nextSimulatorID int
 	nextIDMu        sync.Mutex
-	portAllocator    *ports.Allocator
-	mdnsAdvertiser   *simmdns.Advertiser
-	isDesktopMode    bool
-	runtimeSettings  *settings.AppSettings
+	portAllocator   *ports.Allocator
+	mdnsAdvertiser  *simmdns.Advertiser
+	isDesktopMode   bool
+	runtimeSettings *settings.AppSettings
 	stateDirty      bool
 	stateMu         sync.Mutex
 	stateWarningsMu sync.Mutex
@@ -205,6 +208,7 @@ func main() {
 	modbusBasePort := flag.Int("modbus-base", 5000, "Base port for Modbus servers")
 	mqttBasePort := flag.Int("mqtt-base", 1883, "Base port for MQTT brokers")
 	ocppBasePort := flag.Int("ocpp-base", 9000, "Base port for OCPP servers")
+	matterBasePort := flag.Int("matter-base", 5540, "Base port for Matter devices")
 	httpPort := flag.Int("http", 8762, "HTTP server port")
 	// Default depends on the build: desktop release builds (compiled with the
 	// "desktop" tag) open the native window so double-clicking the executable
@@ -226,6 +230,9 @@ func main() {
 	if os.Getenv("OCPP_BASE_PORT") == "" {
 		*ocppBasePort = appSettings.OCPPBasePort
 	}
+	if os.Getenv("MATTER_BASE_PORT") == "" && appSettings.MatterBasePort != 0 {
+		*matterBasePort = appSettings.MatterBasePort
+	}
 
 	// Environment variable overrides (takes precedence over settings)
 	if env := os.Getenv("MODBUS_BASE_PORT"); env != "" {
@@ -241,6 +248,11 @@ func main() {
 	if env := os.Getenv("OCPP_BASE_PORT"); env != "" {
 		if n, err := strconv.Atoi(env); err == nil {
 			*ocppBasePort = n
+		}
+	}
+	if env := os.Getenv("MATTER_BASE_PORT"); env != "" {
+		if n, err := strconv.Atoi(env); err == nil {
+			*matterBasePort = n
 		}
 	}
 	if env := os.Getenv("HTTP_PORT"); env != "" {
@@ -287,6 +299,7 @@ func main() {
 		ModbusBasePort:      *modbusBasePort,
 		MQTTBasePort:        *mqttBasePort,
 		OCPPBasePort:        *ocppBasePort,
+		MatterBasePort:      *matterBasePort,
 		ModbusDisplayOffset: modbusDisplayOffset,
 		MQTTDisplayOffset:   mqttDisplayOffset,
 		OCPPDisplayOffset:   ocppDisplayOffset,
@@ -294,10 +307,10 @@ func main() {
 	}
 
 	log.Printf("Starting Device Simulator")
-	log.Printf("Port ranges: Modbus %d+, MQTT %d+, OCPP %d+", *modbusBasePort, *mqttBasePort, *ocppBasePort)
+	log.Printf("Port ranges: Modbus %d+, MQTT %d+, OCPP %d+, Matter %d+", *modbusBasePort, *mqttBasePort, *ocppBasePort, *matterBasePort)
 
 	// Initialize port allocator
-	portAllocator = ports.NewAllocator(*modbusBasePort, *mqttBasePort, *ocppBasePort)
+	portAllocator = ports.NewAllocator(*modbusBasePort, *mqttBasePort, *ocppBasePort, *matterBasePort)
 
 	// Initialize mDNS advertiser (works in desktop mode; Docker bridge doesn't support multicast)
 	isDesktopMode = *desktopMode
@@ -329,7 +342,10 @@ func runHTTPServer(httpPort int) {
 	// Start HTTP server
 	go startHTTPServer(httpPort)
 
-	log.Println("Ready. Use the web UI to create simulators.")
+	log.Printf("Ready. Open the web UI: http://localhost:%d", httpPort)
+	if ip := getLocalIP(); ip != "" && ip != "localhost" {
+		log.Printf("On your network:       http://%s:%d", ip, httpPort)
+	}
 
 	// Wait for shutdown signal
 	sigCh := make(chan os.Signal, 1)
@@ -343,6 +359,7 @@ func runHTTPServer(httpPort int) {
 	}
 	simulatorsMu.RUnlock()
 	mdnsAdvertiser.Shutdown()
+	matter.Shared().Shutdown()
 	saveStateIfDirty()
 }
 
@@ -390,6 +407,7 @@ func runWailsApp(httpPort int) {
 	}
 	simulatorsMu.RUnlock()
 	mdnsAdvertiser.Shutdown()
+	matter.Shared().Shutdown()
 	saveStateIfDirty()
 }
 
@@ -490,7 +508,12 @@ func createSimulator(simType string) (*Simulator, error) {
 		protocol = "ocpp"
 		category = "ocpp_charger"
 	default:
-		return nil, fmt.Errorf("unknown simulator type: %s", simType)
+		if matter.IsMatterType(simType) {
+			protocol = "matter"
+			category = string(device.CategoryMatter)
+		} else {
+			return nil, fmt.Errorf("unknown simulator type: %s", simType)
+		}
 	}
 
 	port := 0
@@ -617,6 +640,21 @@ func createSimulator(simType string) (*Simulator, error) {
 		sim.Serial = ocppServer.SerialNumber()
 		sim.OCPPServer = ocppServer
 		sim.Device = ocppServer
+		sim.Automation.Scenario = "idle"
+
+	case "matter":
+		// Fail cleanly (no dangling simulator) when Node.js is unavailable.
+		if ok, reason := matter.Shared().Available(); !ok {
+			return nil, &matter.ErrNodeUnavailable{Reason: reason}
+		}
+		matterServer, err := matter.NewServer(id, simType)
+		if err != nil {
+			return nil, err
+		}
+		sim.Serial = matterServer.SerialNumber()
+		sim.MatterServer = matterServer
+		sim.MatterType = simType
+		sim.Device = matterServer
 		sim.Automation.Scenario = "idle"
 	}
 
@@ -857,6 +895,30 @@ func restoreSimulator(saved state.SimulatorState) (*Simulator, error) {
 		if sim.Automation.Scenario == "" {
 			sim.Automation.Scenario = "idle"
 		}
+	case "matter":
+		matterType := saved.MatterType
+		if matterType == "" {
+			return nil, fmt.Errorf("matter simulator missing device type")
+		}
+		if ok, reason := matter.Shared().Available(); !ok {
+			return nil, &matter.ErrNodeUnavailable{Reason: reason}
+		}
+		matterServer, err := matter.NewServer(sim.ID, matterType)
+		if err != nil {
+			return nil, err
+		}
+		if saved.Serial != "" {
+			matterServer.SetSerialNumber(saved.Serial)
+			sim.Serial = saved.Serial
+		} else {
+			sim.Serial = matterServer.SerialNumber()
+		}
+		sim.MatterServer = matterServer
+		sim.MatterType = matterType
+		sim.Device = matterServer
+		if sim.Automation.Scenario == "" {
+			sim.Automation.Scenario = "idle"
+		}
 	default:
 		return nil, fmt.Errorf("unsupported protocol: %s", protocol)
 	}
@@ -1090,6 +1152,10 @@ func startSimulatorServer(sim *Simulator) error {
 		if sim.OCPPServer != nil {
 			sim.OCPPServer.SetPort(sim.Port)
 		}
+	case "matter":
+		if sim.MatterServer != nil {
+			sim.MatterServer.SetPort(sim.Port)
+		}
 	}
 
 	var err error
@@ -1120,6 +1186,13 @@ func startSimulatorServer(sim *Simulator) error {
 			return fmt.Errorf("ocpp start error: %v", err)
 		}
 		log.Printf("[%s] Started OCPP server on port %d", sim.Serial, sim.Port)
+
+	case "matter":
+		if err = sim.MatterServer.Start(); err != nil {
+			portAllocator.Release(sim.Port)
+			return fmt.Errorf("matter start error: %v", err)
+		}
+		log.Printf("[%s] Started Matter device on port %d (pairing %s)", sim.Serial, sim.Port, sim.MatterServer.PairingCode())
 	}
 
 	sim.Running = true
@@ -1159,6 +1232,13 @@ func stopSimulatorServer(sim *Simulator) {
 	case "ocpp":
 		sim.OCPPServer.Stop()
 		log.Printf("[%s] Stopped OCPP server", sim.Serial)
+	case "matter":
+		if sim.MatterServer != nil {
+			if err := sim.MatterServer.Stop(); err != nil {
+				log.Printf("[%s] Matter stop error: %v", sim.Serial, err)
+			}
+		}
+		log.Printf("[%s] Stopped Matter device", sim.Serial)
 	}
 
 	sim.Running = false
@@ -1208,6 +1288,7 @@ func buildHTTPMux() *http.ServeMux {
 
 	// Update endpoints
 	mux.HandleFunc("/api/version", handleVersion)
+	mux.HandleFunc("/api/matter/status", handleMatterStatus)
 	mux.HandleFunc("/api/update/check", handleUpdateCheck)
 	mux.HandleFunc("/api/update/apply", handleUpdateApply)
 	mux.HandleFunc("/api/restart", handleRestart)
@@ -1294,6 +1375,18 @@ func handleSystemInfo(w http.ResponseWriter, r *http.Request) {
 func handleVersion(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(GetVersionInfo())
+}
+
+// handleMatterStatus reports whether Matter device emulation is available
+// (Node.js is required on the host) so the UI can enable/disable it.
+func handleMatterStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	available, reason := matter.Shared().Available()
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"available":    available,
+		"reason":       reason,
+		"node_version": matter.Shared().NodeVersion(),
+	})
 }
 
 func handleSettings(w http.ResponseWriter, r *http.Request) {
@@ -1503,13 +1596,13 @@ func handleSimulatorsCreate(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
-		"id":             sim.ID,
-		"serial":         sim.Serial,
-		"protocol":       sim.Protocol,
-		"category":       sim.Category,
-		"port":           sim.Port,
-		"running":        sim.Running,
-		"mdns_hostname":  mdnsAdvertiser.ActiveHostname(sim.ID),
+		"id":            sim.ID,
+		"serial":        sim.Serial,
+		"protocol":      sim.Protocol,
+		"category":      sim.Category,
+		"port":          sim.Port,
+		"running":       sim.Running,
+		"mdns_hostname": mdnsAdvertiser.ActiveHostname(sim.ID),
 	})
 }
 
@@ -1531,17 +1624,17 @@ func handleSimulatorsListGet(w http.ResponseWriter, r *http.Request) {
 
 		sim.mu.RLock()
 		entry := map[string]interface{}{
-			"id":             sim.ID,
-			"serial":         sim.Serial,
-			"protocol":       sim.Protocol,
-			"category":       sim.Category,
-			"port":           sim.Port,
-			"running":        sim.Running,
-			"automation":     sim.Automation.Enabled,
-			"profile":        sim.ProfilesManager.GetActiveName(),
-			"site_id":        sim.SiteID,
-			"device_on":      sim.DeviceOn,
-			"mdns_hostname":  mdnsAdvertiser.ActiveHostname(sim.ID),
+			"id":            sim.ID,
+			"serial":        sim.Serial,
+			"protocol":      sim.Protocol,
+			"category":      sim.Category,
+			"port":          sim.Port,
+			"running":       sim.Running,
+			"automation":    sim.Automation.Enabled,
+			"profile":       sim.ProfilesManager.GetActiveName(),
+			"site_id":       sim.SiteID,
+			"device_on":     sim.DeviceOn,
+			"mdns_hostname": mdnsAdvertiser.ActiveHostname(sim.ID),
 		}
 
 		// Add protocol-specific fields
@@ -1575,6 +1668,17 @@ func handleSimulatorsListGet(w http.ResponseWriter, r *http.Request) {
 			entry["total_power"] = state["totalPower"]
 			entry["has_active_transaction"] = state["hasActiveTransaction"]
 			entry["max_power_kw"] = state["maxPowerKW"]
+		case "matter":
+			if sim.MatterServer != nil {
+				state := sim.MatterServer.GetState()
+				entry["device_type"] = state["device_type"]
+				entry["label"] = state["label"]
+				entry["pairing_code"] = state["pairing_code"]
+				entry["qr"] = state["qr"]
+				entry["commissioned"] = state["commissioned"]
+				entry["fabric_count"] = state["fabric_count"]
+				entry["bridge_up"] = state["bridge_up"]
+			}
 		}
 
 		sim.mu.RUnlock()
@@ -1724,6 +1828,11 @@ func handleSimulatorStatus(w http.ResponseWriter, r *http.Request, sim *Simulato
 		status["state"] = state
 		status["ocpp_url"] = sim.OCPPServer.GetOCPPURL()
 		status["command_response_s"] = sim.OCPPServer.ProfileDelay().Seconds()
+	case "matter":
+		if sim.MatterServer != nil {
+			status["state"] = sim.MatterServer.GetState()
+			status["matter_type"] = sim.MatterType
+		}
 	}
 	sim.mu.RUnlock()
 
@@ -2257,6 +2366,12 @@ func handleState(w http.ResponseWriter, r *http.Request, sim *Simulator) {
 		err = sim.MQTTServer.SetValue(req.Key, req.Value)
 	case "ocpp":
 		err = sim.OCPPServer.SetValue(req.Key, req.Value)
+	case "matter":
+		if sim.MatterServer == nil {
+			http.Error(w, "matter device not initialized", http.StatusBadRequest)
+			return
+		}
+		err = sim.MatterServer.SetValue(req.Key, req.Value)
 	default:
 		http.Error(w, "State changes not supported for this protocol", http.StatusBadRequest)
 		return
@@ -3527,6 +3642,11 @@ func generateValues(sim *Simulator, simTime time.Time) {
 			sim.OCPPServer.GenerateValues(simTime)
 		}
 		return
+	case "matter":
+		if sim.MatterServer != nil {
+			sim.MatterServer.GenerateValues(simTime)
+		}
+		return
 	}
 
 	// Energy meters don't generate their own values - they are controlled by site aggregation
@@ -3796,6 +3916,7 @@ func buildStateSnapshot() *state.AppState {
 			DeviceOn:           sim.DeviceOn,
 			BatteryCapacityKWh: sim.BatteryCapacityKWh,
 			Profile:            sim.ProfilesManager.GetActiveName(),
+			MatterType:         sim.MatterType,
 			Automation: state.AutomationState{
 				Enabled:        sim.Automation.Enabled,
 				TimeMultiplier: sim.Automation.TimeMultiplier,
@@ -4404,6 +4525,11 @@ func generateValuesForSite(sim *Simulator, simTime time.Time, scenario string) {
 			sim.OCPPServer.GenerateValues(simTime)
 		}
 		return
+	case "matter":
+		if sim.MatterServer != nil {
+			sim.MatterServer.GenerateValues(simTime)
+		}
+		return
 	}
 
 	// Energy meters don't generate their own values - they are controlled by site aggregation
@@ -4597,8 +4723,8 @@ func calculateAndUpdateMeter(site *Site, simDelta time.Duration) {
 	// If meter is an inverter, read its PV/Battery values and include them in the calculation
 	// Distribute PV/battery contributions using phase factors
 	if meterCategory == "inverter" {
-		pvPower := getSemanticValue(meterSim, "pv_power")     // PV power
-		batteryPower := getBatterySignedPower(meterSim) // Signed battery power
+		pvPower := getSemanticValue(meterSim, "pv_power") // PV power
+		batteryPower := getBatterySignedPower(meterSim)   // Signed battery power
 
 		// Distribute PV generation (reduces load) and battery across phases
 		pvBatteryNet := -pvPower + batteryPower

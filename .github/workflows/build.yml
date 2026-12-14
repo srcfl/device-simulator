@@ -28,6 +28,8 @@ concurrency:
 
 env:
   GO_VERSION: '1.22'
+  # matter.js 0.18 supports Node >=20.19 <21 || >=22.13.
+  NODE_VERSION: '22'
 
 jobs:
   # First job: Check if this is a release commit and calculate version
@@ -145,8 +147,57 @@ jobs:
       - name: Run tests
         run: go test ./... -v
 
+  # The matter.js bridge's dependencies, built from package-lock.json with
+  # npm ci. Nothing built from the lockfile is committed; release builds embed
+  # this archive (-tags matter_bundle). It is pure JavaScript, so one archive
+  # serves every platform.
+  matter-bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: internal/matter/bridge/package-lock.json
+
+      - name: Build node_modules.tgz from the lockfile
+        run: make vendor-matter
+
+      - name: Upload matter.js bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: matter-bundle
+          path: internal/matter/bridge/node_modules.tgz
+          if-no-files-found: error
+
+  # Real Node: every Matter device type boots, a matter.js controller
+  # commissions the EVSE and drives it, and the Go integration suite runs
+  # against the live bridge. Not a release gate.
+  test-matter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: internal/matter/bridge/package-lock.json
+
+      - name: Matter tests against a real Node bridge
+        run: make test-matter
+
   build-macos:
-    needs: [check-release, test]
+    needs: [check-release, test, matter-bundle]
     if: needs.check-release.outputs.should_release == 'true'
     runs-on: macos-latest
     steps:
@@ -156,6 +207,12 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
+
+      - name: Download matter.js bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: matter-bundle
+          path: internal/matter/bridge
 
       - name: Import Code Signing Certificate
         env:
@@ -195,7 +252,7 @@ jobs:
 
           # Build binary with version
           CGO_ENABLED=1 CGO_LDFLAGS="-framework UniformTypeIdentifiers" \
-            go build -tags "desktop,production" \
+            go build -tags "desktop,production,matter_bundle" \
             -ldflags "-s -w -X main.Version=${VERSION}" \
             -o build/macos/device-simulator \
             ./cmd/simulator/
@@ -336,7 +393,7 @@ jobs:
           path: build/device-simulator_darwin_amd64.zip
 
   build-linux:
-    needs: [check-release, test]
+    needs: [check-release, test, matter-bundle]
     if: needs.check-release.outputs.should_release == 'true'
     runs-on: ubuntu-22.04  # Wails v2 requires webkit2gtk-4.0 (not available in 24.04)
     steps:
@@ -346,6 +403,12 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
+
+      - name: Download matter.js bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: matter-bundle
+          path: internal/matter/bridge
 
       - name: Install Linux dependencies
         run: |
@@ -359,7 +422,7 @@ jobs:
           mkdir -p build/linux
 
           # Build desktop binary with version
-          CGO_ENABLED=1 go build -tags "desktop,production" \
+          CGO_ENABLED=1 go build -tags "desktop,production,matter_bundle" \
             -ldflags "-s -w -X main.Version=${VERSION}" \
             -o build/linux/device-simulator \
             ./cmd/simulator/
@@ -393,7 +456,7 @@ jobs:
           path: build/device-simulator_linux_amd64.tar.gz
 
   build-windows:
-    needs: [check-release, test]
+    needs: [check-release, test, matter-bundle]
     if: needs.check-release.outputs.should_release == 'true'
     runs-on: windows-latest
     steps:
@@ -403,6 +466,12 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: ${{ env.GO_VERSION }}
+
+      - name: Download matter.js bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: matter-bundle
+          path: internal/matter/bridge
 
       - name: Build Windows App
         shell: pwsh
@@ -415,7 +484,7 @@ jobs:
           # Built with the "desktop" tag so the executable defaults to desktop
           # mode: double-clicking device-simulator.exe opens the native window
           # (no launcher .bat needed). Run with --desktop=false for headless mode.
-          go build -tags "desktop,production" `
+          go build -tags "desktop,production,matter_bundle" `
             -ldflags "-s -w -H windowsgui -X main.Version=$env:VERSION" `
             -o build\windows\device-simulator.exe `
             .\cmd\simulator\
