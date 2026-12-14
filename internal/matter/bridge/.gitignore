@@ -1,0 +1,11 @@
+# Dependencies are never committed. package-lock.json pins them; CI builds
+# node_modules.tgz from it with `make vendor-matter` (npm ci) for release
+# builds (-tags matter_bundle), and other builds run `npm ci` on first use.
+node_modules/
+node_modules.tgz
+.selftest-storage/
+.e2e-storage/
+.e2e-energy-storage/
+.memprobe-storage/
+.clusterdoc-storage/
+.e2e-heatpump-storage/

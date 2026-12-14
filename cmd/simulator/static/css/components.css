@@ -1676,7 +1676,23 @@
     border-radius: var(--radius-xl);
     min-width: 380px;
     max-width: 480px;
+    /* Fit the window: the fields scroll between the fixed header and footer. */
+    max-height: calc(100vh - 2rem);
+    display: flex;
+    flex-direction: column;
     box-shadow: var(--shadow-lg);
+}
+
+.site-settings-modal > .modal-header,
+.site-settings-modal > .modal-info,
+.site-settings-modal > .modal-footer {
+    flex-shrink: 0;
+}
+
+.site-settings-modal > .modal-body {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    min-height: 0;
 }
 
 .modal-header {
@@ -2357,6 +2373,9 @@
     padding: var(--spacing-xl);
     min-width: 350px;
     max-width: 450px;
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     z-index: 1001;
     box-shadow: var(--shadow-lg);
 }
@@ -3245,19 +3264,32 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    padding: var(--spacing-lg);
 }
 
+/* The device list is longer than a laptop screen: the modal stays within the
+   window and its body scrolls, while the header with the close button stays. */
 .add-device-modal {
     background: var(--bg-secondary);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-xl);
     width: 520px;
     max-width: 90vw;
+    max-height: 100%;
+    display: flex;
+    flex-direction: column;
     box-shadow: var(--shadow-lg);
+}
+
+.add-device-modal > .modal-header {
+    flex-shrink: 0;
 }
 
 .add-device-modal-body {
     padding: var(--spacing-lg);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    min-height: 0;
 }
 
 .add-device-options {

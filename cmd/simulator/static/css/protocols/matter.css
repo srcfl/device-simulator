@@ -1,0 +1,77 @@
+/* Matter Protocol Styles */
+
+/* Pairing: the QR code beside the manual code and status */
+.matter-pairing {
+    display: flex;
+    gap: var(--spacing-lg);
+    align-items: flex-start;
+    flex-wrap: wrap;
+}
+
+.matter-qr {
+    width: 168px;
+    height: 168px;
+    background: #fff;
+    border-radius: var(--radius-lg);
+    flex-shrink: 0;
+}
+
+.matter-pairing-details {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    min-width: 240px;
+    flex: 1;
+}
+
+.matter-code {
+    font-family: var(--font-mono, monospace);
+    font-size: 1.6em;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+}
+
+.matter-meta {
+    color: var(--text-muted);
+    font-size: 0.9em;
+    line-height: 1.5;
+}
+
+.matter-meta strong {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+/* Device-side controls */
+.matter-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-lg);
+    align-items: flex-end;
+}
+
+.matter-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.matter-field label {
+    color: var(--text-muted);
+    font-size: 0.85em;
+}
+
+.matter-field input,
+.matter-field select {
+    width: 120px;
+    padding: 6px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    color: var(--text-primary);
+}
+
+.matter-note {
+    color: var(--text-muted);
+    font-size: 0.9em;
+}
