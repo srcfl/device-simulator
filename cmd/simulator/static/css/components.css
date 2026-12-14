@@ -1676,7 +1676,23 @@
     border-radius: var(--radius-xl);
     min-width: 380px;
     max-width: 480px;
+    /* Fit the window: the fields scroll between the fixed header and footer. */
+    max-height: calc(100vh - 2rem);
+    display: flex;
+    flex-direction: column;
     box-shadow: var(--shadow-lg);
+}
+
+.site-settings-modal > .modal-header,
+.site-settings-modal > .modal-info,
+.site-settings-modal > .modal-footer {
+    flex-shrink: 0;
+}
+
+.site-settings-modal > .modal-body {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    min-height: 0;
 }
 
 .modal-header {
@@ -2357,6 +2373,9 @@
     padding: var(--spacing-xl);
     min-width: 350px;
     max-width: 450px;
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     z-index: 1001;
     box-shadow: var(--shadow-lg);
 }

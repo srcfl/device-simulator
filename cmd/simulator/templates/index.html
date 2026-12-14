@@ -2173,7 +2173,7 @@
     <!-- Update Modal -->
     <template x-if="$store.app.showUpdateModal">
         <div style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 9999;">
-            <div style="background: var(--bg-secondary); border-radius: var(--radius-lg); padding: 1.5rem; min-width: 320px; max-width: 420px; box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
+            <div style="background: var(--bg-secondary); border-radius: var(--radius-lg); padding: 1.5rem; min-width: 320px; max-width: 420px; max-height: calc(100vh - 2rem); overflow-y: auto; overscroll-behavior: contain; box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
                 <h3 style="margin: 0 0 1rem 0; color: var(--text-primary); display: flex; align-items: center; gap: 0.5rem;">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
@@ -2290,7 +2290,7 @@
     <template x-if="$store.app.showSettingsModal">
         <div style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 9999;"
              @click="$store.app.showSettingsModal = false">
-            <div style="background: var(--bg-secondary); border-radius: var(--radius-lg); padding: 1.5rem; min-width: 360px; max-width: 480px; box-shadow: 0 4px 20px rgba(0,0,0,0.3);"
+            <div style="background: var(--bg-secondary); border-radius: var(--radius-lg); padding: 1.5rem; min-width: 360px; max-width: 480px; max-height: calc(100vh - 2rem); overflow-y: auto; overscroll-behavior: contain; box-shadow: 0 4px 20px rgba(0,0,0,0.3);"
                  @click.stop
                  x-data="settingsPanel()">
                 <h3 style="margin: 0 0 1rem 0; color: var(--text-primary); display: flex; align-items: center; gap: 0.5rem;">
@@ -2565,7 +2565,7 @@
     <template x-if="$store.confirm.show">
         <div class="confirm-modal" x-data="confirmModal()"
              style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 9999;">
-            <div style="background: var(--bg-secondary); border-radius: var(--radius-lg); padding: 1.5rem; min-width: 300px; max-width: 400px; box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
+            <div style="background: var(--bg-secondary); border-radius: var(--radius-lg); padding: 1.5rem; min-width: 300px; max-width: 400px; max-height: calc(100vh - 2rem); overflow-y: auto; overscroll-behavior: contain; box-shadow: 0 4px 20px rgba(0,0,0,0.3);">
                 <h3 style="margin: 0 0 0.5rem 0; color: var(--text-primary);" x-text="$store.confirm.title"></h3>
                 <p style="margin: 0 0 1.5rem 0; color: var(--text-secondary);" x-text="$store.confirm.message"></p>
                 <div style="display: flex; gap: 0.5rem; justify-content: flex-end;">
