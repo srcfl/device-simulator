@@ -109,6 +109,7 @@ export function ocppState() {
             const s = this.state;
             return [
                 { label: 'Connection', value: s.connected ? 'Connected' : 'Disconnected', highlight: true, colorStyle: s.connected ? 'color: var(--color-primary);' : 'color: var(--text-muted);' },
+                { label: 'OCPP', value: s.ocppSession || s.ocppVersion || '1.6' },
                 { label: 'Vendor', value: s.vendor || 'SimulatorCo' },
                 { label: 'Model', value: s.model || 'SimCharger' },
                 { label: 'Phase Mode', value: s.phaseMode || 'unknown' },

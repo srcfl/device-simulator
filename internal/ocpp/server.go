@@ -52,13 +52,6 @@ var readonlyConfigKeys = map[string]bool{
 	"NumberOfConnectors":       true,
 }
 
-var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool {
-		return true // Allow all origins for simulator
-	},
-	Subprotocols: []string{"ocpp1.6"},
-}
-
 // Connector represents a charging connector
 type Connector struct {
 	ID           int     `json:"id"`
@@ -79,6 +72,14 @@ type Transaction struct {
 	StartTime   time.Time `json:"startTime"`
 	MeterStart  int       `json:"meterStart"`
 	MeterNow    int       `json:"meterNow"`
+
+	// OCPP 2.0.1: the charger names its transactions and counts their
+	// events. RemoteStartID is set when a Central System started it.
+	TxID201          string `json:"transactionId201,omitempty"`
+	RemoteStartID    *int   `json:"remoteStartId,omitempty"`
+	seqNo201         int
+	started201       bool   // its Started event went out (or is queued)
+	chargingState201 string // the chargingState last reported
 }
 
 // Server represents an OCPP charge point simulator
@@ -121,6 +122,12 @@ type Server struct {
 	laterMu      sync.Mutex // guards later
 	later        []delayedOp
 	laterRunMu   sync.Mutex // keeps delayed operations in order
+
+	// version is the OCPP version the charger is set to speak ("1.6" or
+	// "2.0.1"); session is the one its current connection speaks.
+	version  string
+	session  string
+	txSeq201 int
 
 	// Client mode fields
 	ocppURL        string // Central System URL to connect to (client mode)
@@ -414,7 +421,7 @@ func (s *Server) clientLoop() {
 		})
 
 		dialer := websocket.Dialer{
-			Subprotocols: []string{"ocpp1.6"},
+			Subprotocols: []string{Subprotocol(s.OCPPVersion())},
 		}
 
 		conn, _, err := dialer.Dial(wsURL, header)
@@ -432,12 +439,11 @@ func (s *Server) clientLoop() {
 			}
 		}
 
-		s.mu.Lock()
-		s.wsConn = conn
-		s.mu.Unlock()
+		s.beginSession(conn)
 
 		s.addLog("connected", map[string]interface{}{
-			"url": wsURL,
+			"url":      wsURL,
+			"protocol": conn.Subprotocol(),
 		})
 		log.Printf("[%s] Connected to Central System at %s", serial, wsURL)
 
@@ -597,6 +603,10 @@ func (s *Server) sendMeterValuesForActiveTransactions() {
 	s.mu.RUnlock()
 
 	for _, tx := range transactions {
+		if s.speaks201() {
+			s.sendTransactionUpdated(tx, "MeterValuePeriodic")
+			continue
+		}
 		s.sendMeterValues(tx.ConnectorID, tx.ID)
 	}
 }
@@ -684,19 +694,18 @@ func (s *Server) Stop() error {
 }
 
 func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
-	conn, err := upgrader.Upgrade(w, r, nil)
+	conn, err := s.serverUpgrader().Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("[%s] WebSocket upgrade error: %v", s.serialNumber, err)
 		return
 	}
 	defer conn.Close()
 
-	s.mu.Lock()
-	s.wsConn = conn
-	s.mu.Unlock()
+	s.beginSession(conn)
 
 	s.addLog("connect", map[string]interface{}{
-		"remote": r.RemoteAddr,
+		"remote":   r.RemoteAddr,
+		"protocol": conn.Subprotocol(),
 	})
 
 	// Send BootNotification
@@ -762,6 +771,10 @@ func (s *Server) handleMessage(data []byte) {
 }
 
 func (s *Server) handleCall(messageId, action string, payload json.RawMessage) {
+	if s.speaks201() {
+		s.handleCall201(messageId, action, payload)
+		return
+	}
 	var response interface{}
 	var err error
 
@@ -891,77 +904,93 @@ func (s *Server) handleCallError(messageId string, payload json.RawMessage) {
 }
 
 func (s *Server) handleRemoteStartTransaction(req RemoteStartTransactionRequest) *RemoteStartTransactionResponse {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if _, ok := s.remoteStart(req.ConnectorId, req.IdTag, req.ChargingProfile, nil); !ok {
+		return &RemoteStartTransactionResponse{Status: "Rejected"}
+	}
+	return &RemoteStartTransactionResponse{Status: "Accepted"}
+}
 
-	connectorId := req.ConnectorId
+// remoteStart starts a transaction a Central System asked for, on the
+// connector or, for 0, the first available one. remoteStartID is 2.0.1's.
+func (s *Server) remoteStart(connectorId int, idTag string, profile *ChargingProfile, remoteStartID *int) (*Transaction, bool) {
+	s.mu.Lock()
 	if connectorId == 0 {
-		// Find available connector
+		ids := make([]int, 0, len(s.connectors))
 		for id, conn := range s.connectors {
 			if id > 0 && conn.Status == StatusAvailable {
-				connectorId = id
-				break
+				ids = append(ids, id)
 			}
 		}
+		sort.Ints(ids)
+		if len(ids) > 0 {
+			connectorId = ids[0]
+		}
 	}
-
-	if connectorId == 0 {
-		return &RemoteStartTransactionResponse{Status: "Rejected"}
-	}
-
 	conn := s.connectors[connectorId]
-	if conn.Status != StatusAvailable {
-		return &RemoteStartTransactionResponse{Status: "Rejected"}
+	if connectorId == 0 || conn == nil || conn.Status != StatusAvailable {
+		s.mu.Unlock()
+		return nil, false
 	}
 
-	// Start transaction
-	txId := len(s.transactions) + 1
-	s.transactions[txId] = &Transaction{
-		ID:          txId,
-		ConnectorID: connectorId,
-		IdTag:       req.IdTag,
-		StartTime:   time.Now(),
-		MeterStart:  int(conn.EnergyWh),
-		MeterNow:    int(conn.EnergyWh),
+	s.nextTxId++
+	meterStart := int(conn.EnergyWh)
+	tx := &Transaction{
+		ID:            s.nextTxId,
+		ConnectorID:   connectorId,
+		IdTag:         idTag,
+		StartTime:     time.Now(),
+		MeterStart:    meterStart,
+		MeterNow:      meterStart,
+		RemoteStartID: remoteStartID,
 	}
-
+	s.transactions[tx.ID] = tx
 	conn.Status = StatusCharging
+	s.mu.Unlock()
 
-	// Apply charging profile if provided
-	if req.ChargingProfile != nil {
-		s.applyChargingProfile(connectorId, req.ChargingProfile)
+	// The profile it came with governs this transaction.
+	if profile != nil {
+		if remoteStartID != nil {
+			s.removeProfileID(profile.ChargingProfileId)
+		}
+		s.applyChargingProfile(connectorId, profile)
 	}
 
-	// Send StatusNotification and StartTransaction asynchronously
 	go func() {
 		s.sendStatusNotification(connectorId, StatusPreparing)
 		time.Sleep(500 * time.Millisecond)
 		s.sendStatusNotification(connectorId, StatusCharging)
-		s.sendStartTransaction(connectorId, req.IdTag, int(conn.EnergyWh))
+		s.sendStartTransaction(connectorId, idTag, meterStart)
 	}()
-
-	return &RemoteStartTransactionResponse{Status: "Accepted"}
+	return tx, true
 }
 
 func (s *Server) handleRemoteStopTransaction(req RemoteStopTransactionRequest) *RemoteStopTransactionResponse {
-	s.mu.Lock()
+	s.mu.RLock()
 	tx, ok := s.transactions[req.TransactionId]
-	if !ok {
-		s.mu.Unlock()
+	s.mu.RUnlock()
+	if !ok || !s.remoteStop(tx) {
 		return &RemoteStopTransactionResponse{Status: "Rejected"}
 	}
+	return &RemoteStopTransactionResponse{Status: "Accepted"}
+}
 
+// remoteStop ends a transaction a Central System asked to stop.
+func (s *Server) remoteStop(tx *Transaction) bool {
+	s.mu.Lock()
 	conn := s.connectors[tx.ConnectorID]
+	if conn == nil || s.transactions[tx.ID] != tx {
+		s.mu.Unlock()
+		return false
+	}
 	meterStop := int(conn.EnergyWh)
 	s.mu.Unlock()
 
-	// Send StopTransaction asynchronously
 	go func() {
-		s.sendStopTransaction(req.TransactionId, tx.IdTag, meterStop)
+		s.endTransaction(tx, meterStop, stopRemote)
 
 		s.mu.Lock()
 		conn.Status = StatusFinishing
-		delete(s.transactions, req.TransactionId)
+		delete(s.transactions, tx.ID)
 		s.mu.Unlock()
 
 		s.sendStatusNotification(tx.ConnectorID, StatusFinishing)
@@ -973,8 +1002,7 @@ func (s *Server) handleRemoteStopTransaction(req RemoteStopTransactionRequest) *
 
 		s.sendStatusNotification(tx.ConnectorID, StatusAvailable)
 	}()
-
-	return &RemoteStopTransactionResponse{Status: "Accepted"}
+	return true
 }
 
 func (s *Server) handleSetChargingProfile(req SetChargingProfileRequest) *SetChargingProfileResponse {
@@ -1179,13 +1207,12 @@ func (s *Server) handleUnlockConnector(req UnlockConnectorRequest) *UnlockConnec
 	for txId, tx := range s.transactions {
 		if tx.ConnectorID == req.ConnectorId {
 			meterStop := int(conn.EnergyWh)
-			idTag := tx.IdTag
 			delete(s.transactions, txId)
 			conn.Status = StatusAvailable
 			conn.CurrentPower = 0
 			s.mu.Unlock()
 			go func() {
-				s.sendStopTransaction(txId, idTag, meterStop)
+				s.endTransaction(tx, meterStop, stopUnlock)
 				s.sendStatusNotification(req.ConnectorId, StatusAvailable)
 			}()
 			return &UnlockConnectorResponse{Status: "Unlocked"}
@@ -1601,6 +1628,23 @@ func (s *Server) computeEffectiveLocked(connectorId int, now time.Time) (float64
 		}
 	}
 
+	// 2.0.1 sets a TxDefaultProfile for every EVSE on EVSE 0; one on the
+	// EVSE itself comes first. 1.6 refuses connector 0 for it, so this
+	// finds nothing there.
+	if bestLimit < 0 && connectorId != 0 {
+		bestStack = -1
+		for _, sp := range s.chargingProfiles {
+			if sp.ConnectorID != 0 || sp.Profile.ChargingProfilePurpose != "TxDefaultProfile" || sp.Profile.StackLevel <= bestStack {
+				continue
+			}
+			if limitW, n, active := s.evaluateProfile(&sp.Profile, now, txStartTime); active {
+				bestLimit = limitW
+				bestStack = sp.Profile.StackLevel
+				bestPhases = n
+			}
+		}
+	}
+
 	// No profiles active → use max power
 	effectiveW := maxW
 	if bestLimit >= 0 {
@@ -1681,14 +1725,21 @@ func (s *Server) getMeterValueSampleInterval() int {
 }
 
 func (s *Server) sendBootNotification() {
-	req := BootNotificationRequest{
-		ChargePointVendor:       s.vendor,
-		ChargePointModel:        s.model,
-		ChargePointSerialNumber: s.serialNumber,
-		FirmwareVersion:         "1.0.0",
+	var resp json.RawMessage
+	var err error
+	if s.speaks201() {
+		resp, err = s.sendBootNotification201()
+	} else {
+		s.mu.RLock()
+		req := BootNotificationRequest{
+			ChargePointVendor:       s.vendor,
+			ChargePointModel:        s.model,
+			ChargePointSerialNumber: s.serialNumber,
+			FirmwareVersion:         "1.0.0",
+		}
+		s.mu.RUnlock()
+		resp, err = s.sendRequest(ActionBootNotification, req)
 	}
-
-	resp, err := s.sendRequest(ActionBootNotification, req)
 	if err != nil {
 		log.Printf("[%s] BootNotification failed: %v", s.serialNumber, err)
 		return
@@ -1787,6 +1838,10 @@ func (s *Server) simulationLoop(stop <-chan struct{}) {
 }
 
 func (s *Server) sendStatusNotification(connectorId int, status string) {
+	if s.speaks201() {
+		s.sendStatusNotification201(connectorId, status)
+		return
+	}
 	s.mu.RLock()
 	conn := s.connectors[connectorId]
 	s.mu.RUnlock()
@@ -1802,6 +1857,10 @@ func (s *Server) sendStatusNotification(connectorId int, status string) {
 }
 
 func (s *Server) sendStartTransaction(connectorId int, idTag string, meterStart int) {
+	if s.speaks201() {
+		s.startTransaction201(connectorId, idTag)
+		return
+	}
 	req := StartTransactionRequest{
 		ConnectorId: connectorId,
 		IdTag:       idTag,
@@ -1856,6 +1915,11 @@ func (s *Server) sendStopTransaction(transactionId int, idTag string, meterStop 
 func (s *Server) sendTxRequest(action string, payload interface{}, onResult func(json.RawMessage)) {
 	resp, err := s.sendRequest(action, payload)
 	if errors.Is(err, errNotConnected) {
+		// A 2.0.1 event sent later says it happened offline.
+		if ev, ok := payload.(TransactionEventRequest201); ok {
+			ev.Offline = true
+			payload = ev
+		}
 		s.txQueueMu.Lock()
 		s.txQueue = append(s.txQueue, queuedTx{action: action, payload: payload, onResult: onResult})
 		s.txQueueMu.Unlock()
@@ -2065,6 +2129,7 @@ func (s *Server) GetState() map[string]interface{} {
 			"startTime":   tx.StartTime,
 			"meterStart":  tx.MeterStart,
 			"meterNow":    tx.MeterNow,
+			"txId201":     tx.TxID201,
 		})
 	}
 
@@ -2076,6 +2141,11 @@ func (s *Server) GetState() map[string]interface{} {
 
 	// Check if there's an active transaction
 	hasActiveTransaction := len(s.transactions) > 0
+
+	session := ""
+	if s.wsConn != nil {
+		session = s.session
+	}
 
 	// Copy configuration for safe external use
 	configCopy := make(map[string]string, len(s.configuration))
@@ -2121,6 +2191,8 @@ func (s *Server) GetState() map[string]interface{} {
 		"connected":     s.wsConn != nil,
 		"ocppURL":       s.ocppURL,
 		"clientMode":    s.clientMode,
+		"ocppVersion":   s.versionLocked(),
+		"ocppSession":   session,
 		// 3-phase metering
 		"voltageL1":  s.voltageL1,
 		"voltageL2":  s.voltageL2,
@@ -2203,7 +2275,7 @@ func (s *Server) SetValue(key string, value interface{}) error {
 					if tx.ConnectorID == 1 {
 						meterStop := int(conn.EnergyWh)
 						s.mu.Unlock()
-						s.sendStopTransaction(txId, tx.IdTag, meterStop)
+						s.endTransaction(tx, meterStop, stopEVDisconnected)
 						s.mu.Lock()
 						delete(s.transactions, txId)
 						break
@@ -2260,7 +2332,7 @@ func (s *Server) SetValue(key string, value interface{}) error {
 				conn.Status = StatusFinishing
 				s.mu.Unlock()
 				go func() {
-					s.sendStopTransaction(txId, tx.IdTag, meterStop)
+					s.endTransaction(tx, meterStop, stopLocal)
 					s.sendStatusNotification(1, StatusFinishing)
 					time.Sleep(500 * time.Millisecond)
 					s.mu.Lock()
@@ -2428,7 +2500,7 @@ func (s *Server) SetValue(key string, value interface{}) error {
 			if tx.ConnectorID == 1 {
 				meterStop := int(conn.EnergyWh)
 				delete(s.transactions, txId)
-				go s.sendStopTransaction(txId, tx.IdTag, meterStop)
+				go s.endTransaction(tx, meterStop, stopFault)
 				break
 			}
 		}

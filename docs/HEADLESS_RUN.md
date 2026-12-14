@@ -42,7 +42,8 @@ output directory says where each device is.
 ```
 
 - `driver` is the srcfl/device-drivers driver the device emulates (the file
-  name without `.lua`), or `ocpp` for an OCPP 1.6 charger. A Modbus device
+  name without `.lua`), or `ocpp` for an OCPP charger: 1.6, or 2.0.1 with
+  `"ocpp_version": "2.0.1"`. A Modbus device
   takes the model (profile) that names that driver; its timing comes from
   the model's `model` block and can be overridden per device
   (`command_response_s`).

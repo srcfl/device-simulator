@@ -1367,6 +1367,22 @@
                                 </template>
                             </div>
                         </template>
+                        <!-- OCPP: version - editable when offline -->
+                        <template x-if="$store.app.selectedProtocol === 'ocpp'">
+                            <div class="config-item">
+                                <label>OCPP Version</label>
+                                <template x-if="!$store.simulator.data?.running">
+                                    <select :value="$store.simulator.data?.ocpp_version || '1.6'"
+                                            @change="$store.simulator.updateConfig({ ocpp_version: $event.target.value })">
+                                        <option value="1.6">1.6</option>
+                                        <option value="2.0.1">2.0.1</option>
+                                    </select>
+                                </template>
+                                <template x-if="$store.simulator.data?.running">
+                                    <div class="value live" x-text="$store.simulator.data?.state?.ocppSession || $store.simulator.data?.ocpp_version || '1.6'"></div>
+                                </template>
+                            </div>
+                        </template>
                         <template x-if="$store.app.selectedProtocol === 'ocpp'">
                             <div class="config-item">
                                 <label>Connection</label>
@@ -2303,7 +2319,7 @@
                             </div>
                             <div class="add-device-option-name">OCPP Charger</div>
                             <span class="protocol-badge ocpp">ocpp</span>
-                            <div class="add-device-option-desc">OCPP 1.6J charge point with remote start/stop</div>
+                            <div class="add-device-option-desc">OCPP 1.6J or 2.0.1 charge point with remote start/stop</div>
                         </button>
                     </div>
                 </div>

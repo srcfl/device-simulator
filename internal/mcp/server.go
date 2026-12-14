@@ -401,6 +401,7 @@ func buildToolSpecs() ([]Tool, map[string]ToolSpec) {
 					"slave_id":              schemaInteger("Modbus slave ID"),
 					"serial":                schemaString("Simulator serial"),
 					"ocpp_url":              schemaString("OCPP URL"),
+					"ocpp_version":          schemaString("OCPP charger: protocol it speaks, \"1.6\" (default) or \"2.0.1\"; a connected charger dials again in it"),
 					"battery_capacity_kwh": schemaNumber("Battery capacity in kWh"),
 					"ems_control":          schemaBoolean("Modbus inverter: the battery follows the EMS registers (13049-13051 on Sungrow) like a real hybrid"),
 					"command_response_s":   schemaNumber("Seconds the device takes to act on an accepted command (battery after an EMS write, OCPP charger after a profile); overrides the model's value"),
@@ -409,7 +410,7 @@ func buildToolSpecs() ([]Tool, map[string]ToolSpec) {
 			Method:       http.MethodPost,
 			PathTemplate: "/api/simulators/{id}/config",
 			PathParams:   []string{"id"},
-			BodyParams:   []string{"slave_id", "serial", "ocpp_url", "battery_capacity_kwh", "ems_control", "command_response_s"},
+			BodyParams:   []string{"slave_id", "serial", "ocpp_url", "ocpp_version", "battery_capacity_kwh", "ems_control", "command_response_s"},
 		},
 		{
 			Tool: Tool{
