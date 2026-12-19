@@ -220,7 +220,8 @@ func charging(t *testing.T, kw float64, phaseSwitch bool, profile ChargingProfil
 }
 
 // A charger that can switch phases puts a 1-phase profile on L1; one that
-// cannot keeps drawing on three.
+// cannot keeps drawing on three, at the ordered current on each: a limit
+// in A is per phase.
 func TestOnePhaseProfileDrawsOnL1(t *testing.T) {
 	s := charging(t, 22.08, true, txProfileA(16, 1))
 	if got := s.PhasePowers(); got != [3]float64{3680, 0, 0} {
@@ -234,13 +235,24 @@ func TestOnePhaseProfileDrawsOnL1(t *testing.T) {
 	}
 
 	s = charging(t, 22.08, false, txProfileA(16, 1))
-	if got := s.PhasePowers(); math.Abs(got[0]-3680.0/3) > 1e-6 || got[0] != got[1] || got[1] != got[2] {
-		t.Fatalf("no phase switching: %v, want 3680 W spread on three phases", got)
+	if got := s.PhasePowers(); got != [3]float64{3680, 3680, 3680} {
+		t.Fatalf("no phase switching: %v, want 16 A, 3680 W, on each phase", got)
 	}
 
 	s = charging(t, 22.08, true, txProfileA(16, 3))
 	if got := s.PhasePowers(); got != [3]float64{3680, 3680, 3680} {
 		t.Fatalf("3-phase profile: %v, want 3680 W per phase", got)
+	}
+}
+
+// A 1-phase car on a charger that cannot switch phases draws the ordered
+// current on L1: 6 A on one phase is 1380 W, not 2 A (FTW seed 208054).
+func TestOnePhaseOrderOnThreePhaseChargerGivesTheCarItsCurrent(t *testing.T) {
+	s := charging(t, 11.04, false, txProfileA(6, 1))
+	s.SetCar(0, 1)
+	s.GenerateValues(time.Now())
+	if got := s.PhasePowers(); math.Abs(got[0]-1380) > 30 || got[1] != 0 || got[2] != 0 {
+		t.Fatalf("phase powers %v, want 1380 W on L1", got)
 	}
 }
 
