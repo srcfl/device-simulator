@@ -330,6 +330,17 @@ func TestOverlappingFaultsKeepTheLatest(t *testing.T) {
 	if isRunning(inv) {
 		t.Fatal("a 5 s outage ended at the earlier outage's deadline")
 	}
+	// A silence that starts inside an outage is the latest fault: its end
+	// brings the device back, server and all (FTW's random seed 208040).
+	for _, ev := range []runEvent{{Do: "offline", Device: "inv", ForS: 5}, {Do: "silence", Device: "inv", ForS: 0.3}} {
+		if err := r.apply(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(600 * time.Millisecond)
+	if !isRunning(inv) || inv.Server.Silent() {
+		t.Fatalf("after a silence inside an outage: running %v, silent %v; want running and answering", isRunning(inv), inv.Server.Silent())
+	}
 }
 
 // Energy that flows while the meter's readings stand still shows on its

@@ -616,9 +616,13 @@ func (r *headlessRun) apply(ev runEvent) error {
 			sim.Server.SetSilent(true)
 			latest := r.fault(ev.Device)
 			if ev.ForS > 0 {
+				// The latest fault's end ends them all: a silence that
+				// starts while the device is offline brings it back
+				// online too, or it would stay stopped for good.
+				id := ev.Device
 				time.AfterFunc(time.Duration(ev.ForS*float64(time.Second)), func() {
 					if latest() {
-						sim.Server.SetSilent(false)
+						r.apply(runEvent{Do: "online", Device: id})
 					}
 				})
 			}
