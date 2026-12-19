@@ -1547,12 +1547,22 @@ func (s *Server) evaluateProfile(profile *ChargingProfile, now time.Time, txStar
 	}
 	// A current flows on the phases the charger has.
 	phases = min(phases, s.wiredLocked())
+	// A limit in A is per phase (OCPP 1.6 ChargingRateUnitType: "the
+	// amount of Ampere per phase, not the sum of all phases"). A charger
+	// without ConnectorSwitch3to1PhaseSupported cannot switch to fewer
+	// phases than it is wired on, so it gives that current on each of
+	// them whatever numberPhases says: 6 A on one phase stays 6 A, on
+	// three, not 1380 W spread over three.
+	drawn := phases
+	if !s.phaseSwitchingLocked() {
+		drawn = s.wiredLocked()
+	}
 	// Convert to watts
 	unit := strings.ToUpper(strings.TrimSpace(schedule.ChargingRateUnit))
 	switch unit {
 	case "A", "AMPERE", "CURRENT":
 		avgVoltage := s.averagePhaseVoltageLocked()
-		return limit * float64(phases) * avgVoltage, phases, true
+		return limit * float64(drawn) * avgVoltage, phases, true
 	case "W", "WATT", "POWER":
 		return limit, phases, true
 	default:
